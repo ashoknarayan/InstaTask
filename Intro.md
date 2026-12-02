@@ -156,6 +156,14 @@ Watching anime and Investing.
 * **Author:** Bhuvana Keerthi K
 
 ---
+### Tvisha
+
+* **Roll Number:** CS25B088
+* **Fun / Interesting Fact:** I still have a fancy eraser gifted to me 9 years ago. Haven’t opened it yet
+* **Hobbies & Interests:** singing, trying to play the violin; recently started writing little stories
+* **Author:** Pavyaa
+
+---
 
 ### Pavyaa
 
