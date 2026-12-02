@@ -162,6 +162,12 @@ Watching anime and Investing.
 * **Hobbies & Interests:** sleeping, playing cricket
 * **Author:** Kavita
 ---
+### Vishvaa
+
+* **Roll Number:** ME25B141
+* **Fun / Interesting Fact:** bursted crackers inside thr hostel room this diwali
+* **Hobbies & Interests:** Gym, football
+* **Author:** Ishan
 ### Tvisha
 
 * **Roll Number:** CS25B088
