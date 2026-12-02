@@ -139,6 +139,14 @@ Watching anime and Investing.
 *  **Hobbies & Interests:** he likes reading novels and watching anime
 * **Author:** abinav
 
+
+### Harshita Ishani
+
+* **Roll Number:** EE24B023
+* **Fun / Interesting Fact:** Interested in business dynamics and industries
+* **Hobbies & Interests:** Skating and listening to music
+* **Author:** Vishvaa
+
 ---
 ### Nisha
 
@@ -156,3 +164,16 @@ Watching anime and Investing.
 * **Author:** Pavyaa
 
 ---
+
+### Pavyaa
+
+* **Roll Number:** CS24B039
+* **Fun / Interesting Fact:** Enjoys creating things through paper art and craftwork
+* **Hobbies & Interests:** Running,cycling,fitness,dancing
+* **Author:** Nisha 
+Sanjay
+
+* **Roll Number:** ED24B028
+* **Fun / Interesting Fact:** I pull all nighters to listen music and read manga
+* **Hobbies & Interests:** listening music, talking with friends
+* **Author:** Santhosh kumar
