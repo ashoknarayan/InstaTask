@@ -155,6 +155,12 @@ Watching anime and Investing.
 * **Hobbies & Interests:** listening to music
 * **Author:** Bhuvana Keerthi K
 
+### Kartheek
+
+* **Roll Number:** CS25B074
+* **Fun / Interesting Fact:** He was my junior while we were studying in school, which was found out now during the interaction
+* **Hobbies & Interests:** sleeping, playing cricket
+* **Author:** Kavita
 ---
 ### Tvisha
 
