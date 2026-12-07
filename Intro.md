@@ -222,3 +222,10 @@ Watching anime and Investing.
 * **Author:** Santhosh kumar
 
 ---
+
+### Aryan
+
+* **Roll Number:** MM25B009
+* **Fun / Interesting Fact:** Jack of all trades master of none
+* **Hobbies & Interests:** Badminton, Swimming, Sleeping
+* **Author:** Akshar Srivastava
