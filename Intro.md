@@ -229,3 +229,12 @@ Watching anime and Investing.
 * **Fun / Interesting Fact:** Jack of all trades master of none
 * **Hobbies & Interests:** Badminton, Swimming, Sleeping
 * **Author:** Akshar Srivastava
+
+---
+
+### Snehansu
+
+* **Roll Number:** EE25B131
+* **Fun / Interesting Fact:** Still figuring out what to do in lyf
+* **Hobbies & Interests:** Sleeping
+* **Author:** Sushree Subhakankhi
