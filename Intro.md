@@ -229,3 +229,12 @@ Watching anime and Investing.
 * **Fun / Interesting Fact:** Jack of all trades master of none
 * **Hobbies & Interests:** Badminton, Swimming, Sleeping
 * **Author:** Akshar Srivastava
+
+---
+
+### Subhakankhi
+
+* **Roll Number:** CY25B036
+* **Fun / Interesting Fact:** Fast learner only if I don't worry about it
+* **Hobbies & Interests:** Dancing, Painting, Exploring new stuffs
+* **Author:** Snehansu Stitaprangya (Her husband)
