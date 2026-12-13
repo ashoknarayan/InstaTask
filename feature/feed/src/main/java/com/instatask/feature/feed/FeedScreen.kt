@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Timer
@@ -38,6 +39,7 @@ fun FeedScreen(
 ) {
     val reels by viewModel.reels.collectAsState()
     val stopwatchReflection by viewModel.stopwatchReflection.collectAsState()
+    val editingTask by viewModel.editingTask.collectAsState()
     if (reels.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -46,6 +48,8 @@ fun FeedScreen(
     }
     val pagerState = rememberPagerState(pageCount = { reels.size })
     var commentReel by remember { mutableStateOf<ReelEntity?>(null) }
+    var taskOptionsReel by remember { mutableStateOf<ReelEntity?>(null) }
+    var taskToComplete by remember { mutableStateOf<ReelEntity?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
@@ -53,6 +57,7 @@ fun FeedScreen(
                 reel = reels[page],
                 onLike = { viewModel.toggleLike(reels[page]) },
                 onComment = { commentReel = reels[page] },
+                onManageTask = { taskOptionsReel = reels[page] },
                 onAction = {
                     when (reels[page].reelType) {
                         ReelType.TASK -> viewModel.startTask(reels[page])
@@ -77,6 +82,49 @@ fun FeedScreen(
             }
             TextButton(onClick = onOpenTalkWithMe) { Text("TALK") }
         }
+    }
+
+    taskOptionsReel?.let { reel ->
+        TaskOptionsSheet(
+            onDismiss = { taskOptionsReel = null },
+            onEdit = {
+                taskOptionsReel = null
+                viewModel.loadTaskForEditing(reel)
+            },
+            onComplete = {
+                taskOptionsReel = null
+                taskToComplete = reel
+            },
+        )
+    }
+
+    editingTask?.let { task ->
+        TaskEditSheet(
+            task = task,
+            onDismiss = viewModel::dismissTaskEditor,
+            onSave = { title, timeBucket, urgent ->
+                viewModel.saveTaskEdits(task, title, timeBucket, urgent)
+            },
+        )
+    }
+
+    taskToComplete?.let { reel ->
+        AlertDialog(
+            onDismissRequest = { taskToComplete = null },
+            title = { Text("Complete this task?") },
+            text = { Text("The task will be removed from the active feed. Linked plans will advance to the next step.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.completeTask(reel)
+                        taskToComplete = null
+                    },
+                ) { Text("Mark complete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { taskToComplete = null }) { Text("Cancel") }
+            },
+        )
     }
 
     val reflectionReel = stopwatchReflection?.reel
@@ -108,6 +156,7 @@ private fun ReelCard(
     reel: ReelEntity,
     onLike: () -> Unit,
     onComment: () -> Unit,
+    onManageTask: () -> Unit,
     onAction: () -> Unit,
 ) {
     val gradient = if (reel.backgroundThemeId == "permission_black") {
@@ -162,6 +211,31 @@ private fun ReelCard(
                 },
                 onAction,
             )
+            if (reel.linkedTaskId != null) {
+                RailButton(Icons.Default.MoreVert, "Manage task", onManageTask)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskOptionsSheet(
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onComplete: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Text("Manage task", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(12.dp))
+            TextButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
+                Text("Edit title, schedule, or urgency")
+            }
+            TextButton(onClick = onComplete, modifier = Modifier.fillMaxWidth()) {
+                Text("Mark complete")
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

@@ -60,6 +60,9 @@ interface InstaTaskDao {
     @Query("SELECT * FROM tasks WHERE status = 'ACTIVE'")
     suspend fun getActiveTasks(): List<TaskEntity>
 
+    @Query("SELECT * FROM tasks WHERE taskId = :taskId")
+    suspend fun getTaskById(taskId: String): TaskEntity?
+
     @Query("SELECT * FROM tasks WHERE parentPlanId = :planId AND stepIndex = :stepIndex AND status = 'ACTIVE' LIMIT 1")
     suspend fun getActiveTaskForPlanStep(planId: String, stepIndex: Int): TaskEntity?
 
@@ -78,6 +81,9 @@ interface InstaTaskDao {
     @Query("UPDATE tasks SET status = 'COMPLETED' WHERE taskId = :taskId")
     suspend fun markTaskCompleted(taskId: String)
 
+    @Update
+    suspend fun updateTask(task: TaskEntity)
+
     @Query("DELETE FROM reels WHERE linkedTaskId = :taskId AND reelType = 'TASK'")
     suspend fun deleteTaskReelsForTask(taskId: String)
 
@@ -89,6 +95,9 @@ interface InstaTaskDao {
 
     @Query("UPDATE reels SET markdownContent = :newMarkdown WHERE reelId = :planReelId")
     suspend fun updatePlanReelMarkdown(planReelId: String, newMarkdown: String)
+
+    @Query("UPDATE reels SET markdownContent = :newMarkdown WHERE reelId = :reelId")
+    suspend fun updateTaskReelMarkdown(reelId: String, newMarkdown: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTask(task: TaskEntity)

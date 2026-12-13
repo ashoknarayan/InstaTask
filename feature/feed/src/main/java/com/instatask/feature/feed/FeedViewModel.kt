@@ -10,10 +10,14 @@ import androidx.work.WorkManager
 import com.instatask.core.database.CommentEntity
 import com.instatask.core.database.InstaTaskDao
 import com.instatask.core.database.ReelEntity
+import com.instatask.core.database.TaskEntity
+import com.instatask.core.database.TaskRepository
 import com.instatask.core.media.StopwatchForegroundService
 import com.instatask.core.media.StopwatchState
 import com.instatask.core.worker.ConstrainedWebSearchWorker
 import com.instatask.core.worker.FeedOrdering
+import com.instatask.core.worker.TaskCompletionWorker
+import com.instatask.core.model.TimeBucket
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +31,7 @@ import javax.inject.Inject
 class FeedViewModel @Inject constructor(
     app: Application,
     private val dao: InstaTaskDao,
+    private val taskRepository: TaskRepository,
     val stopwatchState: StopwatchState,
 ) : AndroidViewModel(app) {
     data class StopwatchReflection(
@@ -39,6 +44,8 @@ class FeedViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     private val _stopwatchReflection = MutableStateFlow<StopwatchReflection?>(null)
     val stopwatchReflection = _stopwatchReflection.asStateFlow()
+    private val _editingTask = MutableStateFlow<TaskEntity?>(null)
+    val editingTask = _editingTask.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -89,6 +96,43 @@ class FeedViewModel @Inject constructor(
             )
             FeedOrdering.enqueueBatch(WorkManager.getInstance(getApplication()))
         }
+    }
+
+    fun loadTaskForEditing(reel: ReelEntity) {
+        val taskId = reel.linkedTaskId ?: return
+        _editingTask.value = null
+        viewModelScope.launch {
+            _editingTask.value = dao.getTaskById(taskId)
+        }
+    }
+
+    fun dismissTaskEditor() {
+        _editingTask.value = null
+    }
+
+    fun saveTaskEdits(task: TaskEntity, title: String, timeBucket: TimeBucket, urgent: Boolean) {
+        val cleanTitle = title.trim().replace(Regex("\\s+"), " ")
+        if (cleanTitle.isBlank()) return
+
+        viewModelScope.launch {
+            taskRepository.updateTask(
+                task.copy(
+                    title = cleanTitle,
+                    preferredTimeOfDay = timeBucket,
+                    isUrgentTimeCrunch = urgent,
+                )
+            )
+            _editingTask.value = null
+            FeedOrdering.enqueueBatch(WorkManager.getInstance(getApplication()))
+        }
+    }
+
+    fun completeTask(reel: ReelEntity) {
+        val taskId = reel.linkedTaskId ?: return
+        val request = OneTimeWorkRequestBuilder<TaskCompletionWorker>()
+            .setInputData(Data.Builder().putString(TaskCompletionWorker.KEY_TASK_ID, taskId).build())
+            .build()
+        WorkManager.getInstance(getApplication()).enqueue(request)
     }
 
     fun startTask(reel: ReelEntity) {

@@ -21,7 +21,6 @@ import com.instatask.core.model.PlanStatus
 import com.instatask.core.model.PlanStep
 import com.instatask.core.model.ReelType
 import com.instatask.core.model.StepStatus
-import com.instatask.core.model.TaskStatus
 import com.instatask.core.model.TimeBucket
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -36,6 +35,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
     private val dao: InstaTaskDao,
     private val aiEngine: TaskIntelligenceEngine,
     private val ragRetriever: LocalRagRetriever,
+    private val planProgressionHandler: PlanProgressionHandler,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
@@ -81,9 +81,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
             dao.markTaskCompleted(completedId)
             dao.deleteTaskReelsForTask(completedId)
             ragRetriever.indexMemory(MemorySource.COMPLETED_WIN, "Completed: ${task.title}")
-            task.parentPlanId?.let { planId ->
-                advanceParentPlanInPlace(planId, task.stepIndex ?: 0)
-            }
+            planProgressionHandler.advanceAfterCompletion(task)
         }
 
         for (draft in delta.newTasks) {
@@ -159,7 +157,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 ),
             )
             steps.firstOrNull()?.let { step ->
-                createTaskForPlanStep(plan, step)
+                planProgressionHandler.createTaskForPlanStep(plan, step)
             }
             if (goal.requiresExternalFacts) {
                 createPermissionReel(goal.suggestedSearchQuery ?: goal.goalTitle)
@@ -167,67 +165,6 @@ class InterSessionBatchWorker @AssistedInject constructor(
         }
 
         delta.needsWebLookupQuery?.let { query -> createPermissionReel(query) }
-    }
-
-    private suspend fun advanceParentPlanInPlace(planId: String, completedStepIndex: Int) {
-        val plan = dao.getPlanById(planId) ?: return
-        val nextStep = plan.steps
-            .filter { it.index > completedStepIndex }
-            .minByOrNull { it.index }
-        val updatedSteps = plan.steps.map { step ->
-            when {
-                step.index <= completedStepIndex -> step.copy(status = StepStatus.COMPLETED)
-                step.index == nextStep?.index -> step.copy(status = StepStatus.CURRENT)
-                else -> step.copy(status = StepStatus.PENDING)
-            }
-        }
-        val updatedPlan = plan.copy(
-            steps = updatedSteps,
-            currentStepIndex = nextStep?.index ?: (completedStepIndex + 1),
-            status = if (nextStep == null) PlanStatus.COMPLETED else PlanStatus.ACTIVE,
-            updatedAtEpochMs = System.currentTimeMillis(),
-        )
-        dao.updatePlan(updatedPlan)
-        dao.updatePlanReelMarkdown(
-            plan.planReelId,
-            PlanMarkdownFormatter.renderPlanReel(plan.goalTitle, updatedSteps),
-        )
-        if (nextStep != null && dao.getActiveTaskForPlanStep(planId, nextStep.index) == null) {
-            createTaskForPlanStep(updatedPlan, nextStep)
-        }
-    }
-
-    private suspend fun createTaskForPlanStep(plan: PlanEntity, step: PlanStep) {
-        val taskId = UUID.randomUUID().toString()
-        val task = TaskEntity(
-            taskId = taskId,
-            parentPlanId = plan.planId,
-            stepIndex = step.index,
-            title = step.title,
-            preferredTimeOfDay = TimeBucket.ANY,
-            isUrgentTimeCrunch = false,
-            isRecurringDaily = false,
-            status = TaskStatus.ACTIVE,
-            createdAtEpochMs = System.currentTimeMillis(),
-        )
-        dao.upsertTask(task)
-        val memories = ragRetriever.retrieveTopK(step.title)
-        val markdown = aiEngine.generateReelMarkdown(ReelType.TASK, step.title, memories, emptyList())
-        dao.upsertReels(
-            listOf(
-                ReelEntity(
-                    reelId = UUID.randomUUID().toString(),
-                    reelType = ReelType.TASK,
-                    linkedTaskId = taskId,
-                    linkedPlanId = plan.planId,
-                    markdownContent = markdown,
-                    moodCategory = MoodCategory.ENERGETIC,
-                    audioTrackId = null,
-                    backgroundThemeId = "energy_blue",
-                    createdAtEpochMs = System.currentTimeMillis(),
-                ),
-            ),
-        )
     }
 
     private suspend fun createPermissionReel(query: String) {
