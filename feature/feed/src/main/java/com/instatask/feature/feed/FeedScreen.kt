@@ -91,7 +91,7 @@ fun FeedScreen(
         CommentSheet(
             reel = reel,
             comments = comments,
-            // ...rest stays the same
+            
             sessionDurationMs = stopwatchReflection
                 ?.takeIf { it.reel.reelId == reel.reelId }
                 ?.elapsedMs,
