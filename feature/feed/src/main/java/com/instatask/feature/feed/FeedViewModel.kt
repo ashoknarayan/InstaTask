@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 
 @HiltViewModel
 class FeedViewModel @Inject constructor(
@@ -73,7 +74,8 @@ class FeedViewModel @Inject constructor(
                 if (reel.isStarred) null else System.currentTimeMillis(),
             )
         }
-
+    fun observeComments(reelId: String): Flow<List<CommentEntity>> =
+        dao.observeCommentsForReel(reelId)
     fun addComment(reel: ReelEntity, text: String, elapsedMs: Long? = null) {
         if (text.isBlank()) return
         viewModelScope.launch {
@@ -132,4 +134,6 @@ class FeedViewModel @Inject constructor(
             .build()
         WorkManager.getInstance(getApplication()).enqueue(work)
     }
+
+
 }
