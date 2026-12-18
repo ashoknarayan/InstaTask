@@ -28,6 +28,16 @@ internal object BatchDeltaCoordinator {
             ExtractedDelta()
         }
 
+        val activeNormalizedTitles = activeTasks
+            .asSequence()
+            .map { normalizeTitle(it.title) }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+        val dedupedNewTasks = chatDelta.newTasks.filter { draft ->
+            val normalized = normalizeTitle(draft.title)
+            normalized.isNotEmpty() && activeNormalizedTitles.add(normalized)
+        }
+
         val activeTaskIds = activeTasks.map { it.taskId }.toSet()
         val commentCompletedIds = comments
             .asSequence()
@@ -39,13 +49,10 @@ internal object BatchDeltaCoordinator {
             .distinct()
             .toList()
 
-        return if (commentCompletedIds.isEmpty()) {
-            chatDelta
-        } else {
-            chatDelta.copy(
-                completedTaskIds = (chatDelta.completedTaskIds + commentCompletedIds).distinct(),
-            )
-        }
+        return chatDelta.copy(
+            newTasks = dedupedNewTasks,
+            completedTaskIds = (chatDelta.completedTaskIds + commentCompletedIds).distinct(),
+        )
     }
 
     internal fun isCompletionComment(text: String): Boolean {
@@ -54,4 +61,9 @@ internal object BatchDeltaCoordinator {
         return !NEGATION_OR_PARTIAL_REGEX.containsMatchIn(normalized) &&
             COMPLETION_PHRASE_REGEX.containsMatchIn(normalized)
     }
+
+    private fun normalizeTitle(value: String): String =
+        value.trim().lowercase().replace(WHITESPACE_REGEX, " ")
+
+    private val WHITESPACE_REGEX = Regex("""\s+""")
 }

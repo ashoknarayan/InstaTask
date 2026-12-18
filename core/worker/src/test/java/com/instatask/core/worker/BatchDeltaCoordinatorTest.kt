@@ -159,6 +159,49 @@ class BatchDeltaCoordinatorTest {
         assertTrue(delta.newTasks.isEmpty())
     }
 
+    @Test
+    fun duplicateActiveTaskTitlesFromChatAreFilteredRegardlessOfEngine() = runBlocking {
+        val chats = listOf(
+            ChatMessageEntity(
+                messageId = "m1",
+                isFromUser = true,
+                text = "Play chess",
+                createdAtEpochMs = 100L,
+            ),
+        )
+        val duplicateEngine = object : com.instatask.core.ai.TaskIntelligenceEngine {
+            override suspend fun isModelReady(): Boolean = true
+            override suspend fun extractUserDelta(
+                rawNotesAndComments: List<String>,
+                activeTasks: List<Pair<String, String>>,
+            ) = com.instatask.core.ai.ExtractedDelta(
+                newTasks = listOf(
+                    com.instatask.core.ai.ExtractedTaskDraft("Play chess"),
+                    com.instatask.core.ai.ExtractedTaskDraft("play   chess "),
+                    com.instatask.core.ai.ExtractedTaskDraft("Read book"),
+                    com.instatask.core.ai.ExtractedTaskDraft("read book"),
+                ),
+            )
+
+            override suspend fun generateReelMarkdown(
+                reelType: com.instatask.core.model.ReelType,
+                subjectTitle: String,
+                ragContextSnippets: List<String>,
+                likedStyleExamples: List<String>,
+            ) = ""
+        }
+
+        val delta = BatchDeltaCoordinator.extractDelta(
+            chats = chats,
+            comments = emptyList(),
+            activeTasks = listOf(activeTask("t1", "play chess")),
+            aiEngine = duplicateEngine,
+        )
+
+        assertTrue(delta.completedTaskIds.isEmpty())
+        assertEquals(listOf("Read book"), delta.newTasks.map { it.title })
+    }
+
     private fun activeTask(id: String, title: String) = TaskEntity(
         taskId = id,
         parentPlanId = null,
