@@ -8,6 +8,7 @@ import androidx.work.WorkerParameters
 import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.TaskIntelligenceEngine
 import com.instatask.core.database.ChatMessageEntity
+import android.util.Log
 import com.instatask.core.database.CommentEntity
 import com.instatask.core.database.InstaTaskDatabase
 import com.instatask.core.database.InstaTaskDao
@@ -27,6 +28,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.time.LocalTime
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 
 @HiltWorker
 class InterSessionBatchWorker @AssistedInject constructor(
@@ -44,10 +46,22 @@ class InterSessionBatchWorker @AssistedInject constructor(
 
         if (chats.isNotEmpty() || comments.isNotEmpty()) {
             val activeTasks = dao.getActiveTasks()
-            val delta = aiEngine.extractUserDelta(
-                rawNotesAndComments = chats.map { it.text } + comments.map { it.text },
-                activeTasks = activeTasks.map { it.taskId to it.title },
-            )
+
+            val delta =
+                try { aiEngine.extractUserDelta(
+                    rawNotesAndComments = chats.map { it.text } + comments.map { it.text },
+                    activeTasks = activeTasks.map { it.taskId to it.title },
+                )
+                } catch (e : CancellationException) {
+                    throw e
+                } catch (e : Exception) {
+                    Log.w("InterSessionBatchWorker", "AI extraction failed on attempt $runAttemptCount", e)
+                    if (runAttemptCount < 2) {
+                        return Result.retry()
+                    } else {
+                        return Result.failure()
+                    }
+                }
             database.withTransaction {
                 processDelta(delta = delta, comments = comments, activeTasks = activeTasks)
                 dao.markChatsProcessed(chats.map { it.messageId })
