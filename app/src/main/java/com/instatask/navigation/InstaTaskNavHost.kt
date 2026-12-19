@@ -9,6 +9,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.instatask.feature.chat.TalkWithMeScreen
 import com.instatask.feature.feed.FeedScreen
+import com.instatask.feature.feed.ModelDownloadScreen
 import com.instatask.feature.vault.VaultScreen
 
 @Composable
@@ -20,6 +21,7 @@ fun InstaTaskNavHost() {
                 FeedScreen(
                     onOpenTalkWithMe = { navController.navigate("chat") },
                     onOpenVault = { navController.navigate("vault") },
+                    onOpenModel = { navController.navigate("model") },
                 )
             }
             composable("chat") {
@@ -27,6 +29,9 @@ fun InstaTaskNavHost() {
             }
             composable("vault") {
                 VaultScreen(onBack = { navController.popBackStack() })
+            }
+            composable("model") {
+                ModelDownloadScreen(onBack = { navController.popBackStack() })
             }
         }
     }
