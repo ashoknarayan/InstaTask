@@ -1,4 +1,8 @@
 package com.instatask.feature.feed
+import kotlin.time.Duration.Companion.seconds
+import android.os.SystemClock
+import kotlinx.coroutines.delay
+import com.instatask.core.model.StopwatchRunState
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,6 +32,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.mikepenz.markdown.m3.Markdown
 import com.instatask.core.database.ReelEntity
 import com.instatask.core.model.ReelType
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.instatask.core.database.CommentEntity
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -39,6 +47,27 @@ fun FeedScreen(
 ) {
     val reels by viewModel.reels.collectAsState()
     val stopwatchReflection by viewModel.stopwatchReflection.collectAsState()
+    val stopwatch by viewModel.stopwatchState.state.collectAsState()
+
+    var currentTime by remember {
+        mutableStateOf(SystemClock.elapsedRealtime())
+    }
+
+    LaunchedEffect(stopwatch.runState) {
+        while (stopwatch.runState == StopwatchRunState.RUNNING) {
+            currentTime = SystemClock.elapsedRealtime()
+            delay(1.seconds)
+        }
+    }
+
+    val elapsedMs = stopwatch.computeCurrentElapsedMs(currentTime)
+
+    val elapsedSeconds = elapsedMs / 1000
+    val hours = elapsedSeconds / 3600
+    val minutes = (elapsedSeconds % 3600) / 60
+    val seconds = elapsedSeconds % 60
+
+    val timeText = "%02d:%02d:%02d".format(hours, minutes, seconds)
     if (reels.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -64,7 +93,52 @@ fun FeedScreen(
                 },
             )
         }
+        if (stopwatch.runState != StopwatchRunState.IDLE) {
+            Card(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFF26344D)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Focus session: ${stopwatch.taskTitle}",
+                        color = Color.White
+                    )
 
+                    Text(
+                        text = timeText,
+                        color = Color.White,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (stopwatch.runState == StopwatchRunState.RUNNING) {
+                            Button(onClick = { viewModel.pauseStopwatch() }) {
+                                Text("Pause")
+                            }
+                        } else {
+                            Button(onClick = { viewModel.resumeStopwatch() }) {
+                                Text("Resume")
+                            }
+                        }
+
+                        Button(onClick = { viewModel.stopStopwatch() }) {
+                            Text("Stop")
+                        }
+                    }
+                }
+            }
+        }
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -84,8 +158,11 @@ fun FeedScreen(
     val reflectionReel = stopwatchReflection?.reel
     val activeCommentReel = reflectionReel ?: commentReel
     activeCommentReel?.let { reel ->
+        val comments by remember(reel.reelId) { viewModel.observeComments(reel.reelId) }
+            .collectAsState(initial = emptyList())
         CommentSheet(
             reel = reel,
+            comments = comments,
             sessionDurationMs = stopwatchReflection
                 ?.takeIf { it.reel.reelId == reel.reelId }
                 ?.elapsedMs,
@@ -199,6 +276,7 @@ private fun RailButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 @Composable
 private fun CommentSheet(
     reel: ReelEntity,
+    comments: List<CommentEntity>,
     sessionDurationMs: Long?,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
@@ -213,10 +291,32 @@ private fun CommentSheet(
             if (sessionDurationMs != null) {
                 Text(
                     "Focused on ${reel.markdownContent.lineSequence().firstOrNull().orEmpty()} " +
-                        "for ${sessionDurationMs / 60_000} min",
+                            "for ${sessionDurationMs / 60_000} min",
                 )
             }
             Spacer(Modifier.height(12.dp))
+            if (comments.isNotEmpty()) {
+                val listState = rememberLazyListState()
+                LaunchedEffect(comments.size) {
+                    listState.animateScrollToItem(comments.lastIndex)
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(comments, key = { it.commentId }) { comment ->
+                        Column {
+                            Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                formatCommentTime(comment.createdAtEpochMs),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },

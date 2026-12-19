@@ -7,7 +7,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.TaskIntelligenceEngine
-import com.instatask.core.database.ChatMessageEntity
 import com.instatask.core.database.CommentEntity
 import com.instatask.core.database.InstaTaskDatabase
 import com.instatask.core.database.InstaTaskDao
@@ -44,14 +43,16 @@ class InterSessionBatchWorker @AssistedInject constructor(
 
         if (chats.isNotEmpty() || comments.isNotEmpty()) {
             val activeTasks = dao.getActiveTasks()
-            val delta = aiEngine.extractUserDelta(
-                rawNotesAndComments = chats.map { it.text } + comments.map { it.text },
-                activeTasks = activeTasks.map { it.taskId to it.title },
+            val delta = BatchDeltaCoordinator.extractDelta(
+                chats = chats,
+                comments = comments,
+                activeTasks = activeTasks,
+                aiEngine = aiEngine,
             )
             database.withTransaction {
                 processDelta(delta = delta, comments = comments, activeTasks = activeTasks)
-                dao.markChatsProcessed(chats.map { it.messageId })
-                dao.markCommentsProcessed(comments.map { it.commentId })
+                if (chats.isNotEmpty()) dao.markChatsProcessed(chats.map { it.messageId })
+                if (comments.isNotEmpty()) dao.markCommentsProcessed(comments.map { it.commentId })
                 ensureStarterDeckIfNeeded()
                 rankAndPersistActiveDeck()
             }
@@ -171,27 +172,24 @@ class InterSessionBatchWorker @AssistedInject constructor(
 
     private suspend fun advanceParentPlanInPlace(planId: String, completedStepIndex: Int) {
         val plan = dao.getPlanById(planId) ?: return
-        val nextStep = plan.steps
-            .filter { it.index > completedStepIndex }
-            .minByOrNull { it.index }
-        val updatedSteps = plan.steps.map { step ->
-            when {
-                step.index <= completedStepIndex -> step.copy(status = StepStatus.COMPLETED)
-                step.index == nextStep?.index -> step.copy(status = StepStatus.CURRENT)
-                else -> step.copy(status = StepStatus.PENDING)
-            }
-        }
+        val result = PlanProgression.calculateAdvancement(
+            status = plan.status,
+            steps = plan.steps,
+            completedStepIndex = completedStepIndex,
+        ) ?: return
+
         val updatedPlan = plan.copy(
-            steps = updatedSteps,
-            currentStepIndex = nextStep?.index ?: (completedStepIndex + 1),
-            status = if (nextStep == null) PlanStatus.COMPLETED else PlanStatus.ACTIVE,
+            steps = result.updatedSteps,
+            currentStepIndex = result.newCurrentStepIndex,
+            status = result.newStatus,
             updatedAtEpochMs = System.currentTimeMillis(),
         )
         dao.updatePlan(updatedPlan)
         dao.updatePlanReelMarkdown(
             plan.planReelId,
-            PlanMarkdownFormatter.renderPlanReel(plan.goalTitle, updatedSteps),
+            PlanMarkdownFormatter.renderPlanReel(plan.goalTitle, result.updatedSteps),
         )
+        val nextStep = result.nextStep
         if (nextStep != null && dao.getActiveTaskForPlanStep(planId, nextStep.index) == null) {
             createTaskForPlanStep(updatedPlan, nextStep)
         }
