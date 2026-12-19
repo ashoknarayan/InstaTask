@@ -17,6 +17,6 @@ class InstaTaskApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        FeedOrdering.enqueueBatch(WorkManager.getInstance(this))
+        FeedOrdering.enqueueRecovery(WorkManager.getInstance(this))
     }
 }
