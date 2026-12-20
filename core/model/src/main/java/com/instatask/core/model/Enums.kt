@@ -17,12 +17,15 @@ enum class TimeBucket { MORNING, AFTERNOON, EVENING, NIGHT, ANY }
 enum class StepStatus { COMPLETED, CURRENT, PENDING }
 
 @Serializable
-enum class PlanStatus { ACTIVE, COMPLETED, ARCHIVED }
+enum class PlanStatus { PROPOSED, ACTIVE, COMPLETED, ARCHIVED }
 
 @Serializable
-enum class TaskStatus { ACTIVE, COMPLETED }
+enum class TaskStatus { ACTIVE, COMPLETED, ARCHIVED }
 
 @Serializable
 enum class MemorySource { CHAT_DUMP, ONBOARDING_WHY, COMPLETED_WIN, COMMENT_FEEDBACK, WEB_SNIPPET }
+
+@Serializable
+enum class FocusSessionState { RUNNING, PAUSED, COMPLETED }
 
 enum class StopwatchRunState { IDLE, RUNNING, PAUSED }

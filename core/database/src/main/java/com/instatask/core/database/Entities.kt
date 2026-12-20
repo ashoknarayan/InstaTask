@@ -28,6 +28,7 @@ data class TaskEntity(
     val totalFocusedMs: Long = 0L,
     val status: TaskStatus = TaskStatus.ACTIVE,
     val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long = createdAtEpochMs,
 )
 
 @Entity(
@@ -80,4 +81,18 @@ data class MemoryChunkEntity(
     val contentText: String,
     val embedding: FloatArray,
     val createdAtEpochMs: Long,
+)
+
+@Entity(
+    tableName = "focus_sessions",
+    indices = [Index("taskId"), Index("state")],
+)
+data class FocusSessionEntity(
+    @PrimaryKey val sessionId: String,
+    val taskId: String?,
+    val startedAtEpochMs: Long,
+    val endedAtEpochMs: Long? = null,
+    val activeDurationMs: Long = 0L,
+    val state: FocusSessionState,
+    val reflection: String? = null,
 )

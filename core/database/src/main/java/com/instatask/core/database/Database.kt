@@ -12,11 +12,16 @@ import androidx.room.TypeConverters
         CommentEntity::class,
         ChatMessageEntity::class,
         MemoryChunkEntity::class,
+        FocusSessionEntity::class,
     ],
-    version = 1,
+    version = InstaTaskDatabase.CURRENT_VERSION,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class InstaTaskDatabase : RoomDatabase() {
     abstract fun dao(): InstaTaskDao
+
+    companion object {
+        const val CURRENT_VERSION = 2
+    }
 }

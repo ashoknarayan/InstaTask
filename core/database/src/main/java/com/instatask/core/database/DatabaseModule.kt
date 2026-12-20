@@ -14,10 +14,15 @@ import javax.inject.Singleton
 object DatabaseModule {
     @Provides
     @Singleton
-    fun provideDatabase(@ApplicationContext context: Context): InstaTaskDatabase =
-        Room.databaseBuilder(context, InstaTaskDatabase::class.java, "instatask.db")
+    fun provideDatabase(@ApplicationContext context: Context): InstaTaskDatabase {
+        DatabaseMigrations.validateChain(
+            migrations = DatabaseMigrations.ALL,
+            currentVersion = InstaTaskDatabase.CURRENT_VERSION,
+        )
+        return Room.databaseBuilder(context, InstaTaskDatabase::class.java, "instatask.db")
             .addMigrations(*DatabaseMigrations.ALL)
             .build()
+    }
 
     @Provides
     fun provideDao(database: InstaTaskDatabase): InstaTaskDao = database.dao()
