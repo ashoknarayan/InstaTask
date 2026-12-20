@@ -17,8 +17,10 @@ class FallbackIntelligenceEngine @Inject constructor(
         rawNotesAndComments: List<String>,
         activeTasks: List<Pair<String, String>>,
     ): ExtractedDelta = try {
-        if (onDevice.isModelReady()) onDevice.extractUserDelta(rawNotesAndComments, activeTasks)
-        else fallback.extractUserDelta(rawNotesAndComments, activeTasks)
+        if (onDevice.isModelReady()) {
+            onDevice.extractUserDelta(rawNotesAndComments, activeTasks).takeIf { it.hasActionableResult() }
+                ?: fallback.extractUserDelta(rawNotesAndComments, activeTasks)
+        } else fallback.extractUserDelta(rawNotesAndComments, activeTasks)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -42,3 +44,8 @@ class FallbackIntelligenceEngine @Inject constructor(
         fallback.generateReelMarkdown(reelType, subjectTitle, ragContextSnippets, likedStyleExamples)
     }
 }
+
+private fun ExtractedDelta.hasActionableResult(): Boolean =
+    newTasks.isNotEmpty() || newGoals.isNotEmpty() || completedTaskIds.isNotEmpty() ||
+        coreMotivations.isNotEmpty() || needsWebLookupQuery != null || taskUpdates.isNotEmpty() ||
+        clarificationQuestions.isNotEmpty() || understandingSummary != null

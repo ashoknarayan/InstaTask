@@ -28,9 +28,9 @@ class LiteRtTaskIntelligenceEngine @Inject constructor(
     private val dispatcher: ExecutorCoroutineDispatcher = executor.asCoroutineDispatcher()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    // Accessed only on dispatcher so engine/conversation lifecycle and inference are serialized.
+    // The expensive Engine is retained. A short-lived Conversation per request prevents one
+    // user's brain dump or a previous prompt from leaking into unrelated reel generation.
     private var engine: Engine? = null
-    private var conversation: Conversation? = null
 
     override suspend fun isModelReady(): Boolean = withContext(dispatcher) {
         modelFile.isFile && modelFile.length() > 0L
@@ -43,11 +43,19 @@ class LiteRtTaskIntelligenceEngine @Inject constructor(
         val prompt = """
             Extract task changes from the user notes. Return only one JSON object matching this schema:
             {"newTasks":[{"title":"...","timeBucket":"ANY|MORNING|AFTERNOON|EVENING|NIGHT","isUrgentTimeCrunch":false,"isRecurringDaily":false}],"newGoals":[{"goalTitle":"...","orderedSteps":[],"requiresExternalFacts":false,"suggestedSearchQuery":null}],"completedTaskIds":[],"coreMotivations":[],"needsWebLookupQuery":null}
+            Classify a single, concrete action as a task. Classify a broad outcome that needs several actions as a goal.
+            For each new goal, provide 3 to 5 short, specific, achievable steps in a sensible order. Each step must say what the user can do, not repeat the goal in different words. Keep steps grounded in the user's notes; do not invent dates, medical facts, or personal constraints. If details are missing, use safe general actions that the user can adapt.
+            Example: for "I have to fix my sleep schedule", use the goal title "Fix my sleep schedule" and steps such as "Choose a consistent wake-up time that fits my obligations", "Move bedtime toward the target gradually", and "Track bedtime and wake-up time for a week".
+            Do not turn a broad goal into a one-step plan.
             Existing tasks as id and title: ${json.encodeToString(activeTasks)}
             User notes: ${json.encodeToString(rawNotesAndComments)}
         """.trimIndent()
         val response = infer(prompt)
-        json.decodeFromString<ExtractedDelta>(response.substringAfter("</think>").trim())
+        val output = response.substringAfter("</think>", response).trim()
+        val jsonStart = output.indexOf('{')
+        val jsonEnd = output.lastIndexOf('}')
+        require(jsonStart >= 0 && jsonEnd > jsonStart) { "Model did not return a JSON extraction" }
+        json.decodeFromString<ExtractedDelta>(output.substring(jsonStart, jsonEnd + 1))
     }
 
     override suspend fun generateReelMarkdown(
@@ -57,15 +65,17 @@ class LiteRtTaskIntelligenceEngine @Inject constructor(
         likedStyleExamples: List<String>,
     ): String = withContext(dispatcher) {
         infer("""
-            Write concise Markdown for a ${reelType.name} reel about "$subjectTitle".
-            Relevant context: ${ragContextSnippets.joinToString("\n")}
-            Style examples: ${likedStyleExamples.joinToString("\n")}
+            Write one concise, useful Markdown ${reelType.name} reel about this subject: $subjectTitle
+            Do not repeat this instruction or invent unrelated onboarding prompts.
+            Use only relevant context below; omit it when unrelated.
+            Context: ${ragContextSnippets.joinToString("\n")}
+            Style references: ${likedStyleExamples.joinToString("\n")}
         """.trimIndent())
     }
 
     private suspend fun infer(prompt: String): String {
         check(modelFile.isFile) { "Qwen model is not downloaded: ${modelFile.absolutePath}" }
-        val activeConversation = conversation ?: run {
+        val activeEngine = engine ?: run {
             val candidate = Engine(
                 EngineConfig(
                     modelPath = modelFile.absolutePath,
@@ -82,18 +92,25 @@ class LiteRtTaskIntelligenceEngine @Inject constructor(
                 // LiteRT-LM requires failed-to-initialize Engines not to be closed.
                 throw failure
             }
-            engine = candidate
-            candidate.createConversation().also { conversation = it }
+            candidate.also { engine = it }
         }
-        return buildString {
-            activeConversation.sendMessageAsync(prompt).collect { chunk -> append(chunk.toString()) }
+        val maxOutputTokens = if (prompt.startsWith("Extract task changes")) 256 else 128
+        val requestConversation = activeEngine.createConversation()
+        try {
+            return buildString {
+                requestConversation.sendMessageAsync(
+                    prompt,
+                    extraContext = mapOf("enable_thinking" to false),
+                    maxOutputToken = maxOutputTokens,
+                ).collect { chunk -> append(chunk.toString()) }
+            }
+        } finally {
+            requestConversation.close()
         }
     }
 
     override fun close() {
         executor.execute {
-            conversation?.close()
-            conversation = null
             engine?.close()
             engine = null
             dispatcher.close()
