@@ -9,6 +9,8 @@ import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.TaskIntelligenceEngine
 import com.instatask.core.database.ChatMessageEntity
 import android.util.Log
+import androidx.work.ListenableWorker
+import com.instatask.core.ai.AssistantReplyFormatter
 import com.instatask.core.database.CommentEntity
 import com.instatask.core.database.InstaTaskDatabase
 import com.instatask.core.database.InstaTaskDao
@@ -40,43 +42,71 @@ class InterSessionBatchWorker @AssistedInject constructor(
     private val ragRetriever: LocalRagRetriever,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
-        val chats = dao.getUnprocessedChatMessages()
-        val comments = dao.getUnprocessedComments()
+    override suspend fun doWork(): ListenableWorker.Result {
+    val chats = dao.getUnprocessedChatMessages()
+    val comments = dao.getUnprocessedComments()
 
-        if (chats.isNotEmpty() || comments.isNotEmpty()) {
-            val activeTasks = dao.getActiveTasks()
+    if (chats.isNotEmpty() || comments.isNotEmpty()) {
+        val activeTasks = dao.getActiveTasks()
 
-            val delta =
-                try { aiEngine.extractUserDelta(
+        val delta =
+            try {
+                aiEngine.extractUserDelta(
                     rawNotesAndComments = chats.map { it.text } + comments.map { it.text },
                     activeTasks = activeTasks.map { it.taskId to it.title },
                 )
-                } catch (e : CancellationException) {
-                    throw e
-                } catch (e : Exception) {
-                    Log.w("InterSessionBatchWorker", "AI extraction failed on attempt $runAttemptCount", e)
-                    if (runAttemptCount < 2) {
-                        return Result.retry()
-                    } else {
-                        return Result.failure()
-                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(
+                    "InterSessionBatchWorker",
+                    "AI extraction failed on attempt $runAttemptCount",
+                    e
+                )
+                if (runAttemptCount < 2) {
+                    return ListenableWorker.Result.retry()
+                } else {
+                    return ListenableWorker.Result.failure()
                 }
-            database.withTransaction {
-                processDelta(delta = delta, comments = comments, activeTasks = activeTasks)
-                dao.markChatsProcessed(chats.map { it.messageId })
-                dao.markCommentsProcessed(comments.map { it.commentId })
-                ensureStarterDeckIfNeeded()
-                rankAndPersistActiveDeck()
             }
-        } else {
-            database.withTransaction {
-                ensureStarterDeckIfNeeded()
-                rankAndPersistActiveDeck()
+        database.withTransaction {
+            processDelta(delta = delta, comments = comments, activeTasks = activeTasks)
+
+            if (chats.isNotEmpty()) {
+                val chatMessageIds = chats.map { it.messageId }
+                val joinedIds = chatMessageIds.sorted().joinToString(",")
+                val idsInBytes = joinedIds.toByteArray(Charsets.UTF_8)
+                val bytesToUUIDs = UUID.nameUUIDFromBytes(idsInBytes)
+                val assistantMessageId = "assistant-$bytesToUUIDs"
+
+                val replyText = AssistantReplyFormatter.format(
+                    delta = delta,
+                    activeTasks = activeTasks.map { it.taskId to it.title })
+
+                val assistantMessage = ChatMessageEntity(
+                    messageId = assistantMessageId,
+                    isFromUser = false,
+                    text = replyText,
+                    isProcessedByWorker = true,
+                    createdAtEpochMs = System.currentTimeMillis()
+                )
+
+                dao.insertChatMessage(assistantMessage)
             }
+
+            dao.markChatsProcessed(chats.map { it.messageId })
+            dao.markCommentsProcessed(comments.map { it.commentId })
+            ensureStarterDeckIfNeeded()
+            rankAndPersistActiveDeck()
         }
-        return Result.success()
+    } else {
+        database.withTransaction {
+            ensureStarterDeckIfNeeded()
+            rankAndPersistActiveDeck()
+        }
     }
+    return Result.success()
+}
 
     private suspend fun processDelta(
         delta: com.instatask.core.ai.ExtractedDelta,
