@@ -105,7 +105,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
             rankAndPersistActiveDeck()
         }
     }
-    return Result.success()
+        return ListenableWorker.Result.success()
 }
 
     private suspend fun processDelta(
