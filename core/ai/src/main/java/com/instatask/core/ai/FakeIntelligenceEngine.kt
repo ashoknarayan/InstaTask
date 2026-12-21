@@ -16,29 +16,37 @@ class FakeIntelligenceEngine @Inject constructor() : TaskIntelligenceEngine {
     ): ExtractedDelta {
         delay(150)
         val joined = rawNotesAndComments.joinToString(" ").lowercase()
-        val completedIds = activeTasks
-            .filter { (_, title) ->
-                joined.contains("done") || joined.contains("completed") ||
-                    joined.contains(title.lowercase())
-            }
-            .map { it.first }
+        val completedIds = activeTasks.filter { (_, title) ->
+            val name = Regex.escape(title.trim().lowercase())
+            title.isNotBlank() && rawNotesAndComments.any { note ->
+                val text = note.trim().lowercase().trimEnd('.', '!', ' ')
+                Regex("""i (?:have |just |have just )?(?:completed|finished) (?:my |the )?$name""").matches(text) ||
+                    Regex("""(?:i am|i'm|i’m) done with (?:my |the )?$name""").matches(text)
+            } && activeTasks.count { it.second.equals(title, ignoreCase = true) } == 1
+        }.map { it.first }
 
-        val newTasks = if (rawNotesAndComments.isNotEmpty() && completedIds.isEmpty()) {
-            listOf(
+        val newTasks = rawNotesAndComments.mapNotNull { note ->
+            val intention = Regex("""(?i)^\s*i (?:need to|have to|must|plan to|want to)\s+(.+?)[.!]?\s*$""")
+                .matchEntire(note)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            if (Regex("""(?i)^(?:not|never|do not|don't)\b""").containsMatchIn(intention)) return@mapNotNull null
+            val title = intention.replace(Regex("""(?i)\s+(?:tomorrow|tommorrow|today|in the (?:morning|afternoon|evening)|at night|every day|daily)\b"""), "")
+                .trim().take(60)
+            if (title.isBlank() || activeTasks.any { it.second.equals(title, ignoreCase = true) }) null
+            else
                 ExtractedTaskDraft(
-                    title = rawNotesAndComments.last().take(60),
+                    title = title,
                     timeBucket = when {
-                        joined.contains("morning") -> TimeBucket.MORNING
-                        joined.contains("afternoon") -> TimeBucket.AFTERNOON
-                        joined.contains("evening") -> TimeBucket.EVENING
-                        joined.contains("night") -> TimeBucket.NIGHT
+                        note.contains("morning", true) -> TimeBucket.MORNING
+                        note.contains("afternoon", true) -> TimeBucket.AFTERNOON
+                        note.contains("evening", true) -> TimeBucket.EVENING
+                        note.contains("night", true) -> TimeBucket.NIGHT
                         else -> TimeBucket.ANY
                     },
-                    isUrgentTimeCrunch = joined.contains("tomorrow") ||
-                        joined.contains("urgent") || joined.contains("deadline"),
-                ),
-            )
-        } else emptyList()
+                    isUrgentTimeCrunch = note.contains("tomorrow", true) || note.contains("tommorrow", true) ||
+                        note.contains("urgent", true) || note.contains("deadline", true),
+                    isRecurringDaily = Regex("""(?i)\b(?:daily|every day)\b""").containsMatchIn(note),
+                )
+        }.distinctBy { it.title.lowercase() }
 
         val goalPhrase = rawNotesAndComments.lastOrNull { it.contains("goal", true) }
         val motivations = if (joined.contains("because") || goalPhrase != null) {
