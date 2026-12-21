@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 
 
@@ -25,10 +26,17 @@ fun TalkWithMeScreen(
     onBack: () -> Unit,
     viewModel: TalkViewModel = hiltViewModel(),
 ) {
-    var text by remember { mutableStateOf("") }
-    var showPrompts by remember { mutableStateOf(true) }
+    val uiState by viewModel.uiState.collectAsState()
 
-    val messages by viewModel.messages.collectAsState()
+    var text by remember { mutableStateOf("") }
+    var showPrompts by remember { mutableStateOf(uiState.messages.isEmpty()) }
+    var userToggledPrompts by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.messages.isNotEmpty()) {
+        if (uiState.messages.isNotEmpty() && !userToggledPrompts) {
+            showPrompts = false
+        }
+    }
 
     val prompts = listOf(
         "What are your upcoming tasks or deadlines?",
@@ -72,11 +80,29 @@ fun TalkWithMeScreen(
     ) { padding ->
 
         val listState = rememberLazyListState()
+        val density = LocalDensity.current
+        val imeBottom = WindowInsets.ime.getBottom(density)
+        val conversationItemCount = uiState.messages.size +
+            (if (uiState.isProcessing) 1 else 0) +
+            (if (uiState.hasError) 1 else 0)
+
+        LaunchedEffect(uiState.messages.size, uiState.isProcessing, uiState.hasError) {
+            if (conversationItemCount > 0) {
+                listState.animateScrollToItem(conversationItemCount - 1)
+            }
+        }
+
+        LaunchedEffect(imeBottom) {
+            if (imeBottom > 0 && conversationItemCount > 0) {
+                listState.scrollToItem(conversationItemCount - 1)
+            }
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
                 .imePadding()
                 .padding(horizontal = 20.dp)
         ) {
@@ -108,8 +134,9 @@ fun TalkWithMeScreen(
 
                     Switch(
                         checked = !showPrompts,
-                        onCheckedChange = {
-                            showPrompts = !it
+                        onCheckedChange = { skipped ->
+                            userToggledPrompts = true
+                            showPrompts = !skipped
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = backgroundColor,
@@ -135,7 +162,7 @@ fun TalkWithMeScreen(
 
                 // Existing chat messages
                 items(
-                    messages,
+                    uiState.messages,
                     key = { it.messageId }
                 ) { message ->
 
@@ -164,6 +191,87 @@ fun TalkWithMeScreen(
                                 ),
                                 style = MaterialTheme.typography.bodyLarge
                             )
+                        }
+                    }
+                }
+
+                // Processing state indicator bubble
+                if (uiState.isProcessing) {
+                    item(key = "processing_indicator") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            Surface(
+                                modifier = Modifier.widthIn(max = 310.dp),
+                                color = assistantBubble,
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(
+                                        horizontal = 18.dp,
+                                        vertical = 14.dp
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = lavender,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = "Planning from your note...",
+                                        color = textColor,
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Error and retry bubble
+                if (uiState.hasError) {
+                    item(key = "error_retry_card") {
+                        val errorContainer = MaterialTheme.colorScheme.errorContainer
+                        val onErrorContainer = MaterialTheme.colorScheme.onErrorContainer
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            Surface(
+                                modifier = Modifier.widthIn(max = 310.dp),
+                                color = errorContainer,
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(
+                                        horizontal = 18.dp,
+                                        vertical = 12.dp
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Couldn't process your message.",
+                                        color = onErrorContainer,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    TextButton(
+                                        onClick = { viewModel.retry() },
+                                        colors = ButtonDefaults.textButtonColors(
+                                            contentColor = onErrorContainer
+                                        )
+                                    ) {
+                                        Text(
+                                            text = "Retry",
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -234,6 +342,7 @@ fun TalkWithMeScreen(
                     viewModel.send(text)
                     text = ""
                 },
+                enabled = text.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(58.dp),
