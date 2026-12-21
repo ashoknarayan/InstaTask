@@ -41,7 +41,7 @@ class InterSessionBatchWorkerTest {
         db.close()
     }
 
-    private fun buildWorker(engine: TaskIntelligenceEngine = FakeIntelligenceEngine()): InterSessionBatchWorker {
+    private fun buildWorker(engine: TaskIntelligenceEngine = FakeIntelligenceEngine(), attempt: Int = 0): InterSessionBatchWorker {
         val fakeEmbedder = object : OnDeviceTextEmbedder {
             override suspend fun embed(text: String): FloatArray = FloatArray(1)
         }
@@ -68,7 +68,7 @@ class InterSessionBatchWorkerTest {
             }
         }
 
-        return TestListenableWorkerBuilder<InterSessionBatchWorker>(context).setWorkerFactory(workerFactory).build()
+        return TestListenableWorkerBuilder<InterSessionBatchWorker>(context).setWorkerFactory(workerFactory).setRunAttemptCount(attempt).build()
     }
 
     @Test
