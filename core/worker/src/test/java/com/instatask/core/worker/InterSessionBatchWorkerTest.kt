@@ -6,6 +6,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
+import com.instatask.core.ai.ExtractedDelta
 import com.instatask.core.ai.FakeIntelligenceEngine
 import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.OnDeviceTextEmbedder
@@ -13,10 +14,12 @@ import com.instatask.core.ai.TaskIntelligenceEngine
 import com.instatask.core.database.ChatMessageEntity
 import com.instatask.core.database.InstaTaskDao
 import com.instatask.core.database.InstaTaskDatabase
+import com.instatask.core.model.ReelType
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -166,5 +169,120 @@ class InterSessionBatchWorkerTest {
 
         val assistantMessagesAfterRun2 = messagesAfterRun2.filter { !it.isFromUser }
         assertEquals(1, assistantMessagesAfterRun2.size)
+    }
+
+    @Test
+    fun engineThrows_firstAttempt_retries(){
+        val worker = buildWorker(engine = ThrowingEngine(), attempt = 0)
+        val chat = ChatMessageEntity(
+            messageId = "user-1",
+            isFromUser = true,
+            text = "new trending song",
+            isProcessedByWorker = false,
+            createdAtEpochMs = 1240L
+        )
+
+        runBlocking {
+            dao.insertChatMessage(chat)
+        }
+
+        val result = runBlocking {
+            worker.doWork()
+        }
+
+        assertEquals(ListenableWorker.Result.retry(), result)
+
+        val messagesAfterRun1 = runBlocking {
+            dao.observeChatMessages().first()
+        }
+        val assistantMessagesAfterRun1 = messagesAfterRun1.filter { !it.isFromUser }
+        assertEquals(0, assistantMessagesAfterRun1.size)
+
+        val userMessageAfterRun1 = messagesAfterRun1.first { it.messageId == "user-1" }
+        assertFalse(userMessageAfterRun1.isProcessedByWorker)
+    }
+
+    @Test
+    fun engineThrows_secondAttempt_retries(){
+        val worker = buildWorker(engine = ThrowingEngine(), attempt = 1)
+        val chat = ChatMessageEntity(
+            messageId = "user-1",
+            isFromUser = true,
+            text = "new trending song",
+            isProcessedByWorker = false,
+            createdAtEpochMs = 1240L
+        )
+
+        runBlocking {
+            dao.insertChatMessage(chat)
+        }
+
+        val result = runBlocking {
+            worker.doWork()
+        }
+
+        assertEquals(ListenableWorker.Result.retry(), result)
+
+        val messagesAfterRun2 = runBlocking {
+            dao.observeChatMessages().first()
+        }
+        val assistantMessagesAfterRun2 = messagesAfterRun2.filter { !it.isFromUser }
+        assertEquals(0, assistantMessagesAfterRun2.size)
+
+        val userMessageAfterRun2 = messagesAfterRun2.first { it.messageId == "user-1" }
+        assertFalse(userMessageAfterRun2.isProcessedByWorker)
+    }
+
+    @Test
+    fun engineThrows_thirdAttempt_fails(){
+        val worker = buildWorker(engine = ThrowingEngine(), attempt = 2)
+        val chat = ChatMessageEntity(
+            messageId = "user-1",
+            isFromUser = true,
+            text = "new trending song",
+            isProcessedByWorker = false,
+            createdAtEpochMs = 1240L
+        )
+
+        runBlocking {
+            dao.insertChatMessage(chat)
+        }
+
+        val result = runBlocking {
+            worker.doWork()
+        }
+
+        assertEquals(ListenableWorker.Result.failure(), result)
+
+        val messagesAfterRun3 = runBlocking {
+            dao.observeChatMessages().first()
+        }
+        val assistantMessagesAfterRun3 = messagesAfterRun3.filter { !it.isFromUser }
+        assertEquals(0, assistantMessagesAfterRun3.size)
+
+        val userMessageAfterRun3 = messagesAfterRun3.first { it.messageId == "user-1" }
+        assertFalse(userMessageAfterRun3.isProcessedByWorker)
+    }
+
+    private class ThrowingEngine : TaskIntelligenceEngine{
+        override suspend fun isModelReady(): Boolean {
+            throw IllegalStateException("should not be called")
+        }
+
+        override suspend fun extractUserDelta(
+            rawNotesAndComments: List<String>,
+            activeTasks: List<Pair<String, String>>,
+        ): ExtractedDelta {
+            throw RuntimeException("boom")
+        }
+
+        override suspend fun generateReelMarkdown(
+            reelType: ReelType,
+            subjectTitle: String,
+            ragContextSnippets: List<String>,
+            likedStyleExamples: List<String>,
+        ): String {
+            throw IllegalStateException("should not be called")
+        }
     }
 }
