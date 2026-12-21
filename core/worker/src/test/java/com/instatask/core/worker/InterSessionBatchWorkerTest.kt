@@ -9,6 +9,7 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import com.instatask.core.ai.FakeIntelligenceEngine
 import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.OnDeviceTextEmbedder
+import com.instatask.core.ai.TaskIntelligenceEngine
 import com.instatask.core.database.ChatMessageEntity
 import com.instatask.core.database.InstaTaskDao
 import com.instatask.core.database.InstaTaskDatabase
@@ -40,13 +41,11 @@ class InterSessionBatchWorkerTest {
         db.close()
     }
 
-    @Test
-    fun emptyDatabase_returnsSuccess(){
+    private fun buildWorker(engine: TaskIntelligenceEngine = FakeIntelligenceEngine()): InterSessionBatchWorker {
         val fakeEmbedder = object : OnDeviceTextEmbedder {
             override suspend fun embed(text: String): FloatArray = FloatArray(1)
         }
         val retriever = LocalRagRetriever(dao, fakeEmbedder)
-        val engine = FakeIntelligenceEngine()
 
         val workerFactory = object : WorkerFactory() {
             override fun createWorker(
@@ -69,7 +68,13 @@ class InterSessionBatchWorkerTest {
             }
         }
 
-        val worker = TestListenableWorkerBuilder<InterSessionBatchWorker>(context).setWorkerFactory(workerFactory).build()
+        return TestListenableWorkerBuilder<InterSessionBatchWorker>(context).setWorkerFactory(workerFactory).build()
+    }
+
+    @Test
+    fun emptyDatabase_returnsSuccess(){
+
+        val worker = buildWorker()
         val result = runBlocking {
             worker.doWork()
         }
@@ -78,34 +83,8 @@ class InterSessionBatchWorkerTest {
 
     @Test
     fun chatInputPersistsAssistantReply(){
-        val fakeEmbedder = object : OnDeviceTextEmbedder {
-            override suspend fun embed(text: String): FloatArray = FloatArray(1)
-        }
-        val retriever = LocalRagRetriever(dao, fakeEmbedder)
-        val engine = FakeIntelligenceEngine()
 
-        val workerFactory = object : WorkerFactory() {
-            override fun createWorker(
-                appContext: Context,
-                workerClassName: String,
-                workerParameters: WorkerParameters
-            ): ListenableWorker? {
-                return if (workerClassName == InterSessionBatchWorker::class.java.name) {
-                    InterSessionBatchWorker(
-                        appContext = appContext,
-                        params = workerParameters,
-                        database = db,
-                        dao = dao,
-                        aiEngine = engine,
-                        ragRetriever = retriever
-                    )
-                } else {
-                    null
-                }
-            }
-        }
-
-        val worker = TestListenableWorkerBuilder<InterSessionBatchWorker>(context).setWorkerFactory(workerFactory).build()
+        val worker = buildWorker()
 
         val chat1 = ChatMessageEntity(
             messageId = "user-1",
