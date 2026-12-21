@@ -118,4 +118,53 @@ class InterSessionBatchWorkerTest {
         val userMessage = messages.first { it.messageId == "user-1" }
         assertTrue(userMessage.isProcessedByWorker)
     }
+
+    @Test
+    fun reRun_doesNotDuplicateReply() {
+        val worker1 = buildWorker()
+
+        val chat1 = ChatMessageEntity(
+            messageId = "user-1",
+            isFromUser = true,
+            text = "new trending song",
+            isProcessedByWorker = false,
+            createdAtEpochMs = 1240L
+        )
+
+        runBlocking {
+            dao.insertChatMessage(chat1)
+        }
+
+        val result1 = runBlocking {
+            worker1.doWork()
+        }
+
+        assertEquals(ListenableWorker.Result.success(), result1)
+
+        val messagesAfterRun1 = runBlocking {
+            dao.observeChatMessages().first()
+        }
+        val assistantMessagesAfterRun1 = messagesAfterRun1.filter { !it.isFromUser }
+        assertEquals(1, assistantMessagesAfterRun1.size)
+
+        val worker2 = buildWorker()
+
+        // Reset the same row before re-running to verify idempotency.
+        runBlocking {
+            dao.insertChatMessage(chat1)
+        }
+
+        val result2 = runBlocking {
+            worker2.doWork()
+        }
+
+        assertEquals(ListenableWorker.Result.success(), result2)
+
+        val messagesAfterRun2 = runBlocking {
+            dao.observeChatMessages().first()
+        }
+
+        val assistantMessagesAfterRun2 = messagesAfterRun2.filter { !it.isFromUser }
+        assertEquals(1, assistantMessagesAfterRun2.size)
+    }
 }
