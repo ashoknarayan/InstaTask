@@ -12,6 +12,7 @@ import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.OnDeviceTextEmbedder
 import com.instatask.core.ai.TaskIntelligenceEngine
 import com.instatask.core.database.ChatMessageEntity
+import com.instatask.core.database.CommentEntity
 import com.instatask.core.database.InstaTaskDao
 import com.instatask.core.database.InstaTaskDatabase
 import com.instatask.core.model.ReelType
@@ -262,6 +263,40 @@ class InterSessionBatchWorkerTest {
 
         val userMessageAfterRun3 = messagesAfterRun3.first { it.messageId == "user-1" }
         assertFalse(userMessageAfterRun3.isProcessedByWorker)
+    }
+
+    @Test
+    fun commentsOnly_doesNotInsertReply() {
+        val comment1 = CommentEntity(
+            commentId = "comment-1",
+            reelId = "reel-1",
+            linkedTaskId = null,
+            text = "Nice video",
+            stopwatchSessionMs = null,
+            isProcessedByWorker = false,
+            createdAtEpochMs = 1000L
+        )
+
+        runBlocking {
+            dao.insertComment(comment = comment1)
+        }
+
+        val worker = buildWorker()
+
+        val result = runBlocking {
+            worker.doWork()
+        }
+
+        assertEquals(ListenableWorker.Result.success(), result)
+
+        val messages = runBlocking {
+            dao.observeChatMessages().first()
+        }
+        val assistantMessages = messages.filter { !it.isFromUser }
+        assertEquals(0, assistantMessages.size)
+
+        val remainingUnprocessed = runBlocking { dao.getUnprocessedComments() }
+        assertEquals(0, remainingUnprocessed.size)
     }
 
     private class ThrowingEngine : TaskIntelligenceEngine{
