@@ -7,6 +7,10 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.TaskIntelligenceEngine
+import com.instatask.core.database.ChatMessageEntity
+import android.util.Log
+import androidx.work.ListenableWorker
+import com.instatask.core.ai.AssistantReplyFormatter
 import com.instatask.core.database.CommentEntity
 import com.instatask.core.database.InstaTaskDatabase
 import com.instatask.core.database.InstaTaskDao
@@ -26,6 +30,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.time.LocalTime
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 
 @HiltWorker
 class InterSessionBatchWorker @AssistedInject constructor(
@@ -37,22 +42,59 @@ class InterSessionBatchWorker @AssistedInject constructor(
     private val ragRetriever: LocalRagRetriever,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): ListenableWorker.Result {
         val chats = dao.getUnprocessedChatMessages()
         val comments = dao.getUnprocessedComments()
 
         if (chats.isNotEmpty() || comments.isNotEmpty()) {
             val activeTasks = dao.getActiveTasks()
-            val delta = BatchDeltaCoordinator.extractDelta(
-                chats = chats,
-                comments = comments,
-                activeTasks = activeTasks,
-                aiEngine = aiEngine,
-            )
+
+            val delta =
+                try {
+                    BatchDeltaCoordinator.extractDelta(
+                        chats = chats,
+                        comments = comments,
+                        activeTasks = activeTasks,
+                        aiEngine = aiEngine,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(
+                        "InterSessionBatchWorker",
+                        "AI extraction failed on attempt $runAttemptCount",
+                        e
+                    )
+                    if (runAttemptCount < 2) {
+                        return ListenableWorker.Result.retry()
+                    } else {
+                        return ListenableWorker.Result.failure()
+                    }
+                }
+
             database.withTransaction {
                 processDelta(delta = delta, comments = comments, activeTasks = activeTasks)
-                if (chats.isNotEmpty()) dao.markChatsProcessed(chats.map { it.messageId })
-                if (comments.isNotEmpty()) dao.markCommentsProcessed(comments.map { it.commentId })
+                if (chats.isNotEmpty()) {
+                    val joinedIds = chats.map { it.messageId }.sorted().joinToString(",")
+                    val replyId = "assistant-" + UUID.nameUUIDFromBytes(joinedIds.toByteArray(Charsets.UTF_8))
+                    val replyText = AssistantReplyFormatter.format(
+                        delta = delta,
+                        activeTasks = activeTasks.map { it.taskId to it.title }
+                    )
+                    dao.insertChatMessage(
+                        ChatMessageEntity(
+                            messageId = replyId,
+                            isFromUser = false,
+                            text = replyText,
+                            isProcessedByWorker = true,
+                            createdAtEpochMs = System.currentTimeMillis()
+                        )
+                    )
+                    dao.markChatsProcessed(chats.map { it.messageId })
+                }
+                if (comments.isNotEmpty()) {
+                    dao.markCommentsProcessed(comments.map { it.commentId })
+                }
                 ensureStarterDeckIfNeeded()
                 rankAndPersistActiveDeck()
             }
@@ -62,7 +104,8 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 rankAndPersistActiveDeck()
             }
         }
-        return Result.success()
+
+        return ListenableWorker.Result.success()
     }
 
     private suspend fun processDelta(
