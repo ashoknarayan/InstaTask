@@ -43,70 +43,70 @@ class InterSessionBatchWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): ListenableWorker.Result {
-    val chats = dao.getUnprocessedChatMessages()
-    val comments = dao.getUnprocessedComments()
+        val chats = dao.getUnprocessedChatMessages()
+        val comments = dao.getUnprocessedComments()
 
-    if (chats.isNotEmpty() || comments.isNotEmpty()) {
-        val activeTasks = dao.getActiveTasks()
+        if (chats.isNotEmpty() || comments.isNotEmpty()) {
+            val activeTasks = dao.getActiveTasks()
 
-        val delta =
-            try {
-                aiEngine.extractUserDelta(
-                    rawNotesAndComments = chats.map { it.text } + comments.map { it.text },
-                    activeTasks = activeTasks.map { it.taskId to it.title },
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(
-                    "InterSessionBatchWorker",
-                    "AI extraction failed on attempt $runAttemptCount",
-                    e
-                )
-                if (runAttemptCount < 2) {
-                    return ListenableWorker.Result.retry()
-                } else {
-                    return ListenableWorker.Result.failure()
+            val delta =
+                try {
+                    BatchDeltaCoordinator.extractDelta(
+                        chats = chats,
+                        comments = comments,
+                        activeTasks = activeTasks,
+                        aiEngine = aiEngine,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(
+                        "InterSessionBatchWorker",
+                        "AI extraction failed on attempt $runAttemptCount",
+                        e
+                    )
+                    if (runAttemptCount < 2) {
+                        return ListenableWorker.Result.retry()
+                    } else {
+                        return ListenableWorker.Result.failure()
+                    }
                 }
+
+            database.withTransaction {
+                processDelta(delta = delta, comments = comments, activeTasks = activeTasks)
+                if (chats.isNotEmpty()) {
+                    val joinedIds = chats.map { it.messageId }.sorted().joinToString(",")
+                    val replyId = "assistant-" + UUID.nameUUIDFromBytes(joinedIds.toByteArray(Charsets.UTF_8))
+                    val replyText = AssistantReplyFormatter.format(
+                        delta = delta,
+                        activeTasks = activeTasks.map { it.taskId to it.title }
+                    )
+                    dao.insertChatMessage(
+                        ChatMessageEntity(
+                            messageId = replyId,
+                            isFromUser = false,
+                            text = replyText,
+                            isProcessedByWorker = true,
+                            createdAtEpochMs = System.currentTimeMillis()
+                        )
+                    )
+                    dao.markChatsProcessed(chats.map { it.messageId })
+                }
+                if (comments.isNotEmpty()) {
+                    dao.markCommentsProcessed(comments.map { it.commentId })
+                }
+                ensureStarterDeckIfNeeded()
+                rankAndPersistActiveDeck()
             }
-        database.withTransaction {
-            processDelta(delta = delta, comments = comments, activeTasks = activeTasks)
-
-            if (chats.isNotEmpty()) {
-                val chatMessageIds = chats.map { it.messageId }
-                val joinedIds = chatMessageIds.sorted().joinToString(",")
-                val idsInBytes = joinedIds.toByteArray(Charsets.UTF_8)
-                val bytesToUUIDs = UUID.nameUUIDFromBytes(idsInBytes)
-                val assistantMessageId = "assistant-$bytesToUUIDs"
-
-                val replyText = AssistantReplyFormatter.format(
-                    delta = delta,
-                    activeTasks = activeTasks.map { it.taskId to it.title })
-
-                val assistantMessage = ChatMessageEntity(
-                    messageId = assistantMessageId,
-                    isFromUser = false,
-                    text = replyText,
-                    isProcessedByWorker = true,
-                    createdAtEpochMs = System.currentTimeMillis()
-                )
-
-                dao.insertChatMessage(assistantMessage)
+        } else {
+            database.withTransaction {
+                ensureStarterDeckIfNeeded()
+                rankAndPersistActiveDeck()
             }
+        }
 
-            dao.markChatsProcessed(chats.map { it.messageId })
-            dao.markCommentsProcessed(comments.map { it.commentId })
-            ensureStarterDeckIfNeeded()
-            rankAndPersistActiveDeck()
-        }
-    } else {
-        database.withTransaction {
-            ensureStarterDeckIfNeeded()
-            rankAndPersistActiveDeck()
-        }
-    }
         return ListenableWorker.Result.success()
-}
+    }
 
     private suspend fun processDelta(
         delta: com.instatask.core.ai.ExtractedDelta,
@@ -215,27 +215,24 @@ class InterSessionBatchWorker @AssistedInject constructor(
 
     private suspend fun advanceParentPlanInPlace(planId: String, completedStepIndex: Int) {
         val plan = dao.getPlanById(planId) ?: return
-        val nextStep = plan.steps
-            .filter { it.index > completedStepIndex }
-            .minByOrNull { it.index }
-        val updatedSteps = plan.steps.map { step ->
-            when {
-                step.index <= completedStepIndex -> step.copy(status = StepStatus.COMPLETED)
-                step.index == nextStep?.index -> step.copy(status = StepStatus.CURRENT)
-                else -> step.copy(status = StepStatus.PENDING)
-            }
-        }
+        val result = PlanProgression.calculateAdvancement(
+            status = plan.status,
+            steps = plan.steps,
+            completedStepIndex = completedStepIndex,
+        ) ?: return
+
         val updatedPlan = plan.copy(
-            steps = updatedSteps,
-            currentStepIndex = nextStep?.index ?: (completedStepIndex + 1),
-            status = if (nextStep == null) PlanStatus.COMPLETED else PlanStatus.ACTIVE,
+            steps = result.updatedSteps,
+            currentStepIndex = result.newCurrentStepIndex,
+            status = result.newStatus,
             updatedAtEpochMs = System.currentTimeMillis(),
         )
         dao.updatePlan(updatedPlan)
         dao.updatePlanReelMarkdown(
             plan.planReelId,
-            PlanMarkdownFormatter.renderPlanReel(plan.goalTitle, updatedSteps),
+            PlanMarkdownFormatter.renderPlanReel(plan.goalTitle, result.updatedSteps),
         )
+        val nextStep = result.nextStep
         if (nextStep != null && dao.getActiveTaskForPlanStep(planId, nextStep.index) == null) {
             createTaskForPlanStep(updatedPlan, nextStep)
         }

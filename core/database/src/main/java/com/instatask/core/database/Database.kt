@@ -14,7 +14,7 @@ import androidx.room.TypeConverters
         MemoryChunkEntity::class,
     ],
     version = 1,
-    exportSchema = false,
+    exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class InstaTaskDatabase : RoomDatabase() {
