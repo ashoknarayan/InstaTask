@@ -28,7 +28,8 @@ fun TalkWithMeScreen(
     var text by remember { mutableStateOf("") }
     var showPrompts by remember { mutableStateOf(true) }
 
-    val messages by viewModel.messages.collectAsState()
+    val uiState by viewModel.uiState.collectAsState()
+    val messages = uiState.messages
 
     val prompts = listOf(
         "What are your upcoming tasks or deadlines?",
@@ -198,6 +199,15 @@ fun TalkWithMeScreen(
                         }
                     }
                 }
+            }
+
+            if (uiState.isProcessing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text("Processing your message…", modifier = Modifier.padding(top = 6.dp))
+            }
+            if (uiState.hasError) {
+                Text("Couldn’t process that message. It’s saved; you can retry.")
+                TextButton(onClick = viewModel::retry) { Text("Retry") }
             }
 
             Spacer(Modifier.height(12.dp))

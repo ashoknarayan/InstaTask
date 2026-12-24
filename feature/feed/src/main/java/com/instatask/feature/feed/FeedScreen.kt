@@ -42,6 +42,7 @@ import com.instatask.core.database.CommentEntity
 fun FeedScreen(
     onOpenTalkWithMe: () -> Unit,
     onOpenVault: () -> Unit,
+    onOpenModel: () -> Unit,
     viewModel: FeedViewModel = hiltViewModel(),
 ) {
     val reels by viewModel.reels.collectAsState()
@@ -145,6 +146,7 @@ fun FeedScreen(
             horizontalArrangement = Arrangement.spacedBy(36.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            TextButton(onClick = onOpenModel) { Text("MODEL") }
             TextButton(onClick = onOpenVault) { Text("VAULT") }
             FloatingActionButton(onClick = onOpenTalkWithMe) {
                 Icon(Icons.Default.PlayArrow, contentDescription = "Talk With Me")
@@ -334,4 +336,3 @@ private fun formatCommentTime(epochMs: Long): String =
         java.text.DateFormat.MEDIUM,
         java.text.DateFormat.SHORT,
     ).format(java.util.Date(epochMs))
-

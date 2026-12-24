@@ -1,7 +1,7 @@
 [versions]
 agp = "9.1.0"
-kotlin = "2.2.10"
-ksp = "2.2.10-2.0.2"
+kotlin = "2.4.21"
+ksp = "2.3.12"
 composeBom = "2025.12.00"
 hilt = "2.59.2"
 room = "2.7.2"
@@ -15,6 +15,7 @@ jsoup = "1.18.3"
 coroutines = "1.10.2"
 serializationJson = "1.8.1"
 junit = "4.13.2"
+kotlinMetadata = "2.4.21"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version = "1.16.0" }
@@ -49,6 +50,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
 junit = { module = "junit:junit", version.ref = "junit" }
 mockwebserver = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp" }
+kotlin-metadata-jvm = { module = "org.jetbrains.kotlin:kotlin-metadata-jvm", version.ref = "kotlinMetadata" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

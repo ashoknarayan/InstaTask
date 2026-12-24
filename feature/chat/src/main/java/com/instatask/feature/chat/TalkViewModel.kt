@@ -42,7 +42,10 @@ class TalkViewModel(
         dao = dao,
         workerStateFlow = WorkManager.getInstance(app)
             .getWorkInfosForUniqueWorkFlow(UNIQUE_WORK_NAME)
-            .map { it.firstOrNull()?.state },
+            .map { workInfos ->
+                workInfos.lastOrNull { it.state == WorkInfo.State.RUNNING }?.state
+                    ?: workInfos.lastOrNull()?.state
+            },
         enqueueWork = {
             FeedOrdering.enqueueBatch(WorkManager.getInstance(app))
         },
