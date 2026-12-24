@@ -5,11 +5,13 @@ import androidx.hilt.work.HiltWorker
 import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.instatask.core.ai.ExtractedDelta
 import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.TaskIntelligenceEngine
 import com.instatask.core.database.CommentEntity
-import com.instatask.core.database.InstaTaskDatabase
 import com.instatask.core.database.InstaTaskDao
+import com.instatask.core.database.InstaTaskDatabase
+import com.instatask.core.database.MemoryChunkEntity
 import com.instatask.core.database.PlanEntity
 import com.instatask.core.database.PlanMarkdownFormatter
 import com.instatask.core.database.ReelEntity
@@ -24,8 +26,8 @@ import com.instatask.core.model.TaskStatus
 import com.instatask.core.model.TimeBucket
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import java.time.LocalTime
-import java.util.UUID
 
 @HiltWorker
 class InterSessionBatchWorker @AssistedInject constructor(
@@ -37,11 +39,13 @@ class InterSessionBatchWorker @AssistedInject constructor(
     private val ragRetriever: LocalRagRetriever,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = try {
         val chats = dao.getUnprocessedChatMessages()
         val comments = dao.getUnprocessedComments()
 
         if (chats.isNotEmpty() || comments.isNotEmpty()) {
+            val chatIds = chats.map { it.messageId }
+            val commentIds = comments.map { it.commentId }
             val activeTasks = dao.getActiveTasks()
             val delta = BatchDeltaCoordinator.extractDelta(
                 chats = chats,
@@ -49,10 +53,18 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 activeTasks = activeTasks,
                 aiEngine = aiEngine,
             )
+            // Compute all AI outputs and embeddings outside the Room write transaction so
+            // slow or failing inference never leaves partial DB state or holds a write lock.
+            val prepared = prepareDelta(
+                batchKey = WorkerRecoveryPolicy.batchKey(chatIds, commentIds),
+                delta = delta,
+                comments = comments,
+                activeTasks = activeTasks,
+            )
             database.withTransaction {
-                processDelta(delta = delta, comments = comments, activeTasks = activeTasks)
-                if (chats.isNotEmpty()) dao.markChatsProcessed(chats.map { it.messageId })
-                if (comments.isNotEmpty()) dao.markCommentsProcessed(comments.map { it.commentId })
+                applyPreparedDelta(prepared)
+                if (chatIds.isNotEmpty()) dao.markChatsProcessed(chatIds)
+                if (commentIds.isNotEmpty()) dao.markCommentsProcessed(commentIds)
                 ensureStarterDeckIfNeeded()
                 rankAndPersistActiveDeck()
             }
@@ -62,77 +74,133 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 rankAndPersistActiveDeck()
             }
         }
-        return Result.success()
+        Result.success()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        if (WorkerRecoveryPolicy.shouldRetry(
+                runAttemptCount = runAttemptCount,
+                maxAttempts = WorkerRecoveryPolicy.MAX_BATCH_RETRY_ATTEMPTS,
+            )
+        ) {
+            Result.retry()
+        } else {
+            Result.failure()
+        }
     }
 
-    private suspend fun processDelta(
-        delta: com.instatask.core.ai.ExtractedDelta,
+    private suspend fun prepareDelta(
+        batchKey: String,
+        delta: ExtractedDelta,
         comments: List<CommentEntity>,
         activeTasks: List<TaskEntity>,
-    ) {
-        delta.coreMotivations.forEach {
-            ragRetriever.indexMemory(MemorySource.ONBOARDING_WHY, it)
-        }
-        comments.forEach {
-            ragRetriever.indexMemory(MemorySource.COMMENT_FEEDBACK, it.text)
+    ): PreparedBatch {
+        val now = System.currentTimeMillis()
+        val memoryChunks = mutableListOf<MemoryChunkEntity>()
+        val tasks = mutableListOf<TaskEntity>()
+        val plans = mutableListOf<PlanEntity>()
+        val reels = mutableListOf<ReelEntity>()
+        val completions = mutableListOf<PreparedCompletion>()
+
+        delta.coreMotivations.forEachIndexed { index, motivation ->
+            ragRetriever.buildMemoryChunk(
+                source = MemorySource.ONBOARDING_WHY,
+                text = motivation,
+                chunkId = WorkerRecoveryPolicy.deterministicId(
+                    "memory:motivation",
+                    batchKey,
+                    index.toString(),
+                    motivation.trim().lowercase(),
+                ),
+            )?.let(memoryChunks::add)
         }
 
-        for (completedId in delta.completedTaskIds) {
+        comments.forEach { comment ->
+            ragRetriever.buildMemoryChunk(
+                source = MemorySource.COMMENT_FEEDBACK,
+                text = comment.text,
+                chunkId = WorkerRecoveryPolicy.deterministicId("memory:comment", comment.commentId),
+            )?.let(memoryChunks::add)
+        }
+
+        for (completedId in delta.completedTaskIds.distinct()) {
             val task = activeTasks.find { it.taskId == completedId } ?: continue
-            dao.markTaskCompleted(completedId)
-            dao.deleteTaskReelsForTask(completedId)
-            ragRetriever.indexMemory(MemorySource.COMPLETED_WIN, "Completed: ${task.title}")
-            task.parentPlanId?.let { planId ->
-                advanceParentPlanInPlace(planId, task.stepIndex ?: 0)
-            }
-        }
-
-        for (draft in delta.newTasks) {
-            val taskId = UUID.randomUUID().toString()
-            val task = TaskEntity(
-                taskId = taskId,
-                parentPlanId = null,
-                stepIndex = null,
-                title = draft.title,
-                preferredTimeOfDay = draft.timeBucket,
-                isUrgentTimeCrunch = draft.isUrgentTimeCrunch,
-                isRecurringDaily = draft.isRecurringDaily,
-                createdAtEpochMs = System.currentTimeMillis(),
+            val winChunk = ragRetriever.buildMemoryChunk(
+                source = MemorySource.COMPLETED_WIN,
+                text = "Completed: ${task.title}",
+                chunkId = WorkerRecoveryPolicy.deterministicId("memory:win", task.taskId),
             )
-            dao.upsertTask(task)
-            val reelType = if (draft.isUrgentTimeCrunch) ReelType.MOTIVATIONAL else ReelType.TASK
-            val context = ragRetriever.retrieveTopK(draft.title)
-            val markdown = aiEngine.generateReelMarkdown(reelType, draft.title, context, emptyList())
-            dao.upsertReels(
-                listOf(
-                    ReelEntity(
-                        reelId = UUID.randomUUID().toString(),
-                        reelType = reelType,
-                        linkedTaskId = taskId,
-                        linkedPlanId = null,
-                        markdownContent = markdown,
-                        moodCategory = if (draft.isUrgentTimeCrunch) {
-                            MoodCategory.MOTIVATIONAL
-                        } else {
-                            MoodCategory.ENERGETIC
-                        },
-                        audioTrackId = null,
-                        backgroundThemeId = if (draft.isUrgentTimeCrunch) {
-                            "motivation_amber"
-                        } else {
-                            "energy_blue"
-                        },
-                        createdAtEpochMs = System.currentTimeMillis(),
-                    ),
+            val nextStepPayload = task.parentPlanId?.let { planId ->
+                prepareNextPlanStepPayload(planId, task.stepIndex ?: 0, now)
+            }
+            completions.add(
+                PreparedCompletion(
+                    task = task,
+                    winChunk = winChunk,
+                    nextStepPayload = nextStepPayload,
                 ),
             )
         }
 
-        for (goal in delta.newGoals) {
-            val planId = UUID.randomUUID().toString()
-            val planReelId = UUID.randomUUID().toString()
-            val steps = goal.orderedSteps.mapIndexed { index, title ->
-                PlanStep(index, title, if (index == 0) StepStatus.CURRENT else StepStatus.PENDING)
+        delta.newTasks.forEachIndexed { index, draft ->
+            val taskId = WorkerRecoveryPolicy.deterministicId(
+                "task",
+                batchKey,
+                index.toString(),
+                draft.title.trim().lowercase(),
+            )
+            tasks.add(
+                TaskEntity(
+                    taskId = taskId,
+                    parentPlanId = null,
+                    stepIndex = null,
+                    title = draft.title,
+                    preferredTimeOfDay = draft.timeBucket,
+                    isUrgentTimeCrunch = draft.isUrgentTimeCrunch,
+                    isRecurringDaily = draft.isRecurringDaily,
+                    createdAtEpochMs = now,
+                ),
+            )
+            val reelType = if (draft.isUrgentTimeCrunch) ReelType.MOTIVATIONAL else ReelType.TASK
+            val context = ragRetriever.retrieveTopK(draft.title)
+            val markdown = aiEngine.generateReelMarkdown(reelType, draft.title, context, emptyList())
+            reels.add(
+                ReelEntity(
+                    reelId = WorkerRecoveryPolicy.deterministicId("task-reel", taskId),
+                    reelType = reelType,
+                    linkedTaskId = taskId,
+                    linkedPlanId = null,
+                    markdownContent = markdown,
+                    moodCategory = if (draft.isUrgentTimeCrunch) {
+                        MoodCategory.MOTIVATIONAL
+                    } else {
+                        MoodCategory.ENERGETIC
+                    },
+                    audioTrackId = null,
+                    backgroundThemeId = if (draft.isUrgentTimeCrunch) {
+                        "motivation_amber"
+                    } else {
+                        "energy_blue"
+                    },
+                    createdAtEpochMs = now,
+                ),
+            )
+        }
+
+        delta.newGoals.forEachIndexed { index, goal ->
+            val planId = WorkerRecoveryPolicy.deterministicId(
+                "plan",
+                batchKey,
+                index.toString(),
+                goal.goalTitle.trim().lowercase(),
+            )
+            val planReelId = WorkerRecoveryPolicy.deterministicId("plan-reel", planId)
+            val steps = goal.orderedSteps.mapIndexed { stepIndex, title ->
+                PlanStep(
+                    index = stepIndex,
+                    title = title,
+                    status = if (stepIndex == 0) StepStatus.CURRENT else StepStatus.PENDING,
+                )
             }
             val plan = PlanEntity(
                 planId = planId,
@@ -141,36 +209,102 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 steps = steps,
                 currentStepIndex = steps.firstOrNull()?.index ?: 0,
                 status = if (steps.isEmpty()) PlanStatus.COMPLETED else PlanStatus.ACTIVE,
-                updatedAtEpochMs = System.currentTimeMillis(),
+                updatedAtEpochMs = now,
             )
-            dao.upsertPlan(plan)
-            dao.upsertReels(
-                listOf(
-                    ReelEntity(
-                        reelId = planReelId,
-                        reelType = ReelType.PLAN,
-                        linkedTaskId = null,
-                        linkedPlanId = planId,
-                        markdownContent = PlanMarkdownFormatter.renderPlanReel(goal.goalTitle, steps),
-                        moodCategory = MoodCategory.PEACEFUL,
-                        audioTrackId = null,
-                        backgroundThemeId = "calm_mint",
-                        createdAtEpochMs = System.currentTimeMillis(),
-                    ),
+            plans.add(plan)
+            reels.add(
+                ReelEntity(
+                    reelId = planReelId,
+                    reelType = ReelType.PLAN,
+                    linkedTaskId = null,
+                    linkedPlanId = planId,
+                    markdownContent = PlanMarkdownFormatter.renderPlanReel(goal.goalTitle, steps),
+                    moodCategory = MoodCategory.PEACEFUL,
+                    audioTrackId = null,
+                    backgroundThemeId = "calm_mint",
+                    createdAtEpochMs = now,
                 ),
             )
             steps.firstOrNull()?.let { step ->
-                createTaskForPlanStep(plan, step)
+                val stepPayload = buildPlanStepPayload(plan, step, now)
+                tasks.add(stepPayload.task)
+                reels.add(stepPayload.reel)
             }
             if (goal.requiresExternalFacts) {
-                createPermissionReel(goal.suggestedSearchQuery ?: goal.goalTitle)
+                buildPermissionReel(
+                    batchKey = batchKey,
+                    sourceKey = "goal-$index",
+                    query = goal.suggestedSearchQuery ?: goal.goalTitle,
+                    createdAtEpochMs = now,
+                )?.let(reels::add)
             }
         }
 
-        delta.needsWebLookupQuery?.let { query -> createPermissionReel(query) }
+        delta.needsWebLookupQuery?.let { query ->
+            buildPermissionReel(
+                batchKey = batchKey,
+                sourceKey = "delta",
+                query = query,
+                createdAtEpochMs = now,
+            )?.let(reels::add)
+        }
+
+        return PreparedBatch(
+            memoryChunks = memoryChunks,
+            completions = completions,
+            tasks = tasks,
+            plans = plans,
+            reels = reels,
+        )
     }
 
-    private suspend fun advanceParentPlanInPlace(planId: String, completedStepIndex: Int) {
+    private suspend fun applyPreparedDelta(prepared: PreparedBatch) {
+        prepared.memoryChunks.forEach { dao.insertMemoryChunk(it) }
+
+        val currentlyActiveIds = dao.getActiveTasks().map { it.taskId }.toSet()
+        for (completion in prepared.completions) {
+            val task = completion.task
+            if (task.taskId !in currentlyActiveIds) continue
+            dao.markTaskCompleted(task.taskId)
+            dao.deleteTaskReelsForTask(task.taskId)
+            completion.winChunk?.let { dao.insertMemoryChunk(it) }
+            task.parentPlanId?.let { planId ->
+                advanceParentPlanInPlace(
+                    planId = planId,
+                    completedStepIndex = task.stepIndex ?: 0,
+                    prebuiltNextStep = completion.nextStepPayload,
+                )
+            }
+        }
+
+        prepared.tasks.forEach { dao.upsertTask(it) }
+        prepared.plans.forEach { dao.upsertPlan(it) }
+        if (prepared.reels.isNotEmpty()) {
+            dao.upsertReels(prepared.reels)
+        }
+    }
+
+    private suspend fun prepareNextPlanStepPayload(
+        planId: String,
+        completedStepIndex: Int,
+        createdAtEpochMs: Long,
+    ): PreparedPlanStep? {
+        val plan = dao.getPlanById(planId) ?: return null
+        val result = PlanProgression.calculateAdvancement(
+            status = plan.status,
+            steps = plan.steps,
+            completedStepIndex = completedStepIndex,
+        ) ?: return null
+        val nextStep = result.nextStep ?: return null
+        if (dao.getActiveTaskForPlanStep(planId, nextStep.index) != null) return null
+        return buildPlanStepPayload(plan, nextStep, createdAtEpochMs)
+    }
+
+    private suspend fun advanceParentPlanInPlace(
+        planId: String,
+        completedStepIndex: Int,
+        prebuiltNextStep: PreparedPlanStep?,
+    ) {
         val plan = dao.getPlanById(planId) ?: return
         val result = PlanProgression.calculateAdvancement(
             status = plan.status,
@@ -190,13 +324,25 @@ class InterSessionBatchWorker @AssistedInject constructor(
             PlanMarkdownFormatter.renderPlanReel(plan.goalTitle, result.updatedSteps),
         )
         val nextStep = result.nextStep
-        if (nextStep != null && dao.getActiveTaskForPlanStep(planId, nextStep.index) == null) {
-            createTaskForPlanStep(updatedPlan, nextStep)
+        if (nextStep != null &&
+            dao.getActiveTaskForPlanStep(planId, nextStep.index) == null &&
+            prebuiltNextStep?.task?.stepIndex == nextStep.index
+        ) {
+            dao.upsertTask(prebuiltNextStep.task)
+            dao.upsertReels(listOf(prebuiltNextStep.reel))
         }
     }
 
-    private suspend fun createTaskForPlanStep(plan: PlanEntity, step: PlanStep) {
-        val taskId = UUID.randomUUID().toString()
+    private suspend fun buildPlanStepPayload(
+        plan: PlanEntity,
+        step: PlanStep,
+        createdAtEpochMs: Long,
+    ): PreparedPlanStep {
+        val taskId = WorkerRecoveryPolicy.deterministicId(
+            "plan-step-task",
+            plan.planId,
+            step.index.toString(),
+        )
         val task = TaskEntity(
             taskId = taskId,
             parentPlanId = plan.planId,
@@ -206,46 +352,52 @@ class InterSessionBatchWorker @AssistedInject constructor(
             isUrgentTimeCrunch = false,
             isRecurringDaily = false,
             status = TaskStatus.ACTIVE,
-            createdAtEpochMs = System.currentTimeMillis(),
+            createdAtEpochMs = createdAtEpochMs,
         )
-        dao.upsertTask(task)
         val memories = ragRetriever.retrieveTopK(step.title)
         val markdown = aiEngine.generateReelMarkdown(ReelType.TASK, step.title, memories, emptyList())
-        dao.upsertReels(
-            listOf(
-                ReelEntity(
-                    reelId = UUID.randomUUID().toString(),
-                    reelType = ReelType.TASK,
-                    linkedTaskId = taskId,
-                    linkedPlanId = plan.planId,
-                    markdownContent = markdown,
-                    moodCategory = MoodCategory.ENERGETIC,
-                    audioTrackId = null,
-                    backgroundThemeId = "energy_blue",
-                    createdAtEpochMs = System.currentTimeMillis(),
-                ),
+        val reel = ReelEntity(
+            reelId = WorkerRecoveryPolicy.deterministicId(
+                "plan-step-reel",
+                plan.planId,
+                step.index.toString(),
             ),
+            reelType = ReelType.TASK,
+            linkedTaskId = taskId,
+            linkedPlanId = plan.planId,
+            markdownContent = markdown,
+            moodCategory = MoodCategory.ENERGETIC,
+            audioTrackId = null,
+            backgroundThemeId = "energy_blue",
+            createdAtEpochMs = createdAtEpochMs,
         )
+        return PreparedPlanStep(task = task, reel = reel)
     }
 
-    private suspend fun createPermissionReel(query: String) {
+    private fun buildPermissionReel(
+        batchKey: String,
+        sourceKey: String,
+        query: String,
+        createdAtEpochMs: Long,
+    ): ReelEntity? {
         val cleanQuery = query.trim().take(180)
-        if (cleanQuery.isBlank()) return
-        dao.upsertReels(
-            listOf(
-                ReelEntity(
-                    reelId = UUID.randomUUID().toString(),
-                    reelType = ReelType.PERMISSION,
-                    linkedTaskId = null,
-                    linkedPlanId = null,
-                    markdownContent = "## External Research Request\n\nAllow InstaTask to search the web once for **$cleanQuery**?\n\n- Tap ✓ to approve\n- Scroll past to decline",
-                    moodCategory = MoodCategory.SILENT,
-                    audioTrackId = null,
-                    backgroundThemeId = "permission_black",
-                    permissionQuery = cleanQuery,
-                    createdAtEpochMs = System.currentTimeMillis(),
-                ),
+        if (cleanQuery.isBlank()) return null
+        return ReelEntity(
+            reelId = WorkerRecoveryPolicy.deterministicId(
+                "permission-reel",
+                batchKey,
+                sourceKey,
+                cleanQuery.lowercase(),
             ),
+            reelType = ReelType.PERMISSION,
+            linkedTaskId = null,
+            linkedPlanId = null,
+            markdownContent = "## External Research Request\n\nAllow InstaTask to search the web once for **$cleanQuery**?\n\n- Tap ✓ to approve\n- Scroll past to decline",
+            moodCategory = MoodCategory.SILENT,
+            audioTrackId = null,
+            backgroundThemeId = "permission_black",
+            permissionQuery = cleanQuery,
+            createdAtEpochMs = createdAtEpochMs,
         )
     }
 
@@ -328,6 +480,25 @@ class InterSessionBatchWorker @AssistedInject constructor(
             },
         )
     }
+
+    private data class PreparedBatch(
+        val memoryChunks: List<MemoryChunkEntity>,
+        val completions: List<PreparedCompletion>,
+        val tasks: List<TaskEntity>,
+        val plans: List<PlanEntity>,
+        val reels: List<ReelEntity>,
+    )
+
+    private data class PreparedCompletion(
+        val task: TaskEntity,
+        val winChunk: MemoryChunkEntity?,
+        val nextStepPayload: PreparedPlanStep?,
+    )
+
+    private data class PreparedPlanStep(
+        val task: TaskEntity,
+        val reel: ReelEntity,
+    )
 
     private companion object {
         const val SESSION_DECK_CAP = 60

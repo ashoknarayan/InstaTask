@@ -31,18 +31,30 @@ class LocalRagRetriever @Inject constructor(
     private val dao: InstaTaskDao,
     private val textEmbedder: OnDeviceTextEmbedder,
 ) {
-    suspend fun indexMemory(source: MemorySource, text: String) {
+    suspend fun buildMemoryChunk(
+        source: MemorySource,
+        text: String,
+        chunkId: String? = null,
+    ): MemoryChunkEntity? {
         val cleaned = text.trim().take(300)
-        if (cleaned.isBlank()) return
-        dao.insertMemoryChunk(
-            MemoryChunkEntity(
-                chunkId = UUID.randomUUID().toString(),
-                sourceType = source,
-                contentText = cleaned,
-                embedding = textEmbedder.embed(cleaned),
-                createdAtEpochMs = System.currentTimeMillis(),
-            ),
+        if (cleaned.isBlank()) return null
+        return MemoryChunkEntity(
+            chunkId = chunkId ?: UUID.randomUUID().toString(),
+            sourceType = source,
+            contentText = cleaned,
+            embedding = textEmbedder.embed(cleaned),
+            createdAtEpochMs = System.currentTimeMillis(),
         )
+    }
+
+    suspend fun indexMemory(
+        source: MemorySource,
+        text: String,
+        chunkId: String? = null,
+    ) {
+        buildMemoryChunk(source = source, text = text, chunkId = chunkId)?.let {
+            dao.insertMemoryChunk(it)
+        }
     }
 
     suspend fun retrieveTopK(queryText: String, k: Int = 3): List<String> {
