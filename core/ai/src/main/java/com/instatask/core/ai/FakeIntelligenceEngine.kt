@@ -2,6 +2,9 @@ package com.instatask.core.ai
 
 import com.instatask.core.model.ReelType
 import com.instatask.core.model.TimeBucket
+import java.time.LocalDate
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.delay
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -16,29 +19,40 @@ class FakeIntelligenceEngine @Inject constructor() : TaskIntelligenceEngine {
     ): ExtractedDelta {
         delay(150)
         val joined = rawNotesAndComments.joinToString(" ").lowercase()
-        val completedIds = activeTasks
-            .filter { (_, title) ->
-                joined.contains("done") || joined.contains("completed") ||
-                    joined.contains(title.lowercase())
-            }
-            .map { it.first }
+        val completedIds = activeTasks.filter { (_, title) ->
+            val name = Regex.escape(title.trim().lowercase())
+            title.isNotBlank() && rawNotesAndComments.any { note ->
+                val text = note.trim().lowercase().trimEnd('.', '!', ' ')
+                Regex("""i (?:have |just |have just )?(?:completed|finished) (?:my |the )?$name""").matches(text) ||
+                    Regex("""(?:i am|i'm|i’m) done with (?:my |the )?$name""").matches(text)
+            } && activeTasks.count { it.second.equals(title, ignoreCase = true) } == 1
+        }.map { it.first }
 
-        val newTasks = if (rawNotesAndComments.isNotEmpty() && completedIds.isEmpty()) {
-            listOf(
+        val newTasks = rawNotesAndComments.mapNotNull { note ->
+            val intention = Regex("""(?i)^\s*i (?:need to|have to|must|plan to|want to)\s+(.+?)[.!]?\s*$""")
+                .matchEntire(note)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            if (Regex("""(?i)^(?:not|never|do not|don't)\b""").containsMatchIn(intention)) return@mapNotNull null
+            val title = intention.replace(Regex("""(?i)\s+(?:tomorrow|tommorrow|today|next (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|\d{4}-\d{2}-\d{2}|in the (?:morning|afternoon|evening)|at night|every day|daily)\b"""), "")
+                .trim().take(60)
+            if (title.isBlank() || activeTasks.any { it.second.equals(title, ignoreCase = true) }) null
+            else
                 ExtractedTaskDraft(
-                    title = rawNotesAndComments.last().take(60),
+                    title = title,
                     timeBucket = when {
-                        joined.contains("morning") -> TimeBucket.MORNING
-                        joined.contains("afternoon") -> TimeBucket.AFTERNOON
-                        joined.contains("evening") -> TimeBucket.EVENING
-                        joined.contains("night") -> TimeBucket.NIGHT
+                        note.contains("morning", true) -> TimeBucket.MORNING
+                        note.contains("afternoon", true) -> TimeBucket.AFTERNOON
+                        note.contains("evening", true) -> TimeBucket.EVENING
+                        note.contains("night", true) -> TimeBucket.NIGHT
                         else -> TimeBucket.ANY
                     },
-                    isUrgentTimeCrunch = joined.contains("tomorrow") ||
-                        joined.contains("urgent") || joined.contains("deadline"),
-                ),
-            )
-        } else emptyList()
+                    isUrgentTimeCrunch = note.contains("tomorrow", true) || note.contains("tommorrow", true) ||
+                        note.contains("urgent", true) || note.contains("deadline", true),
+                    deadlineText = findDeadline(note),
+                    deadlineIso = findDeadline(note)?.let(::normalizeDeadline),
+                    estimatedMinutes = findMinutes(note),
+                    isRecurringDaily = Regex("""(?i)\b(?:daily|every day)\b""").containsMatchIn(note),
+                )
+        }.distinctBy { it.title.lowercase() }
 
         val goalPhrase = rawNotesAndComments.lastOrNull { it.contains("goal", true) }
         val motivations = if (joined.contains("because") || goalPhrase != null) {
@@ -56,8 +70,40 @@ class FakeIntelligenceEngine @Inject constructor() : TaskIntelligenceEngine {
             completedTaskIds = completedIds,
             coreMotivations = motivations.filter(String::isNotBlank),
             needsWebLookupQuery = needsWeb,
+            understandingSummary = "Found ${newTasks.size} task(s) and ${completedIds.size} completion(s).",
+            clarificationQuestions = if (rawNotesAndComments.any {
+                Regex("""(?i)^\s*i (?:need to|have to|plan to|want to)\s*[.!]?\s*$""").matches(it)
+            }) listOf("What would you like to do?") else emptyList(),
         )
     }
+
+    private fun findDeadline(note: String): String? =
+        Regex("""(?i)\b(?:\d{4}-\d{2}-\d{2}|tomorrow|today|next (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b""")
+            .find(note)?.value
+
+    private fun normalizeDeadline(text: String): String? = try {
+        val today = LocalDate.now()
+        when (text.lowercase()) {
+            "today" -> today
+            "tomorrow" -> today.plusDays(1)
+            else -> if (text.startsWith("next ", ignoreCase = true)) {
+                val day = DayOfWeek.valueOf(text.substringAfter(" ").uppercase())
+                today.with(TemporalAdjusters.next(day))
+            } else LocalDate.parse(text)
+        }.toString()
+    } catch (_: java.time.DateTimeException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun findMinutes(note: String): Int? =
+        Regex("""(?i)\b(\d{1,4})\s*(minutes?|mins?|hours?|hrs?)\b""")
+            .find(note)?.let {
+                val amount = it.groupValues[1].toInt()
+                (if (it.groupValues[2].startsWith("h", ignoreCase = true)) amount * 60 else amount)
+                    .takeIf { minutes -> minutes in 1..1440 }
+            }
 
     override suspend fun generateReelMarkdown(
         reelType: ReelType,
