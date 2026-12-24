@@ -42,6 +42,10 @@ import com.instatask.core.database.CommentEntity
 fun FeedScreen(
     onOpenTalkWithMe: () -> Unit,
     onOpenVault: () -> Unit,
+    onOpenTasks: () -> Unit = {},
+    targetTaskId: String? = null,
+    targetPlanId: String? = null,
+    onTargetConsumed: () -> Unit = {},
     viewModel: FeedViewModel = hiltViewModel(),
 ) {
     val reels by viewModel.reels.collectAsState()
@@ -74,6 +78,25 @@ fun FeedScreen(
         return
     }
     val pagerState = rememberPagerState(pageCount = { reels.size })
+    LaunchedEffect(targetTaskId, targetPlanId, reels) {
+        if (targetTaskId == null && targetPlanId == null) return@LaunchedEffect
+        val targetIndex = when {
+            targetTaskId != null -> reels.indexOfFirst {
+                it.linkedTaskId == targetTaskId && it.reelType == ReelType.TASK
+            }.takeIf { it >= 0 }
+                ?: targetPlanId?.let { planId ->
+                    reels.indexOfFirst { it.linkedPlanId == planId && it.reelType == ReelType.PLAN }
+                }
+            targetPlanId != null -> reels.indexOfFirst {
+                it.linkedPlanId == targetPlanId && it.reelType == ReelType.PLAN
+            }
+            else -> -1
+        } ?: -1
+        if (targetIndex >= 0) {
+            pagerState.animateScrollToPage(targetIndex)
+            onTargetConsumed()
+        }
+    }
     var commentReel by remember { mutableStateOf<ReelEntity?>(null) }
 
     Box(Modifier.fillMaxSize()) {
@@ -142,10 +165,11 @@ fun FeedScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(36.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onOpenVault) { Text("VAULT") }
+            TextButton(onClick = onOpenTasks) { Text("TASKS") }
             FloatingActionButton(onClick = onOpenTalkWithMe) {
                 Icon(Icons.Default.PlayArrow, contentDescription = "Talk With Me")
             }

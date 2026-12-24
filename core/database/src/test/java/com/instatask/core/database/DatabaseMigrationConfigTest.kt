@@ -37,6 +37,25 @@ class DatabaseMigrationConfigTest {
     }
 
     @Test
+    fun exportedV2SchemaContainsTaskManagementColumns() {
+        val schemaFile = resolveDatabaseFile(
+            "schemas/com.instatask.core.database.InstaTaskDatabase/2.json",
+        )
+        assertNotNull("Expected exported Room v2 schema JSON to exist", schemaFile)
+
+        val schema = schemaFile!!.readText()
+        listOf(
+            "\"description\"",
+            "\"dueAtEpochMs\"",
+            "\"estimatedMinutes\"",
+            "\"priority\"",
+            "\"updatedAtEpochMs\"",
+        ).forEach { column ->
+            assertTrue("Expected column $column in exported v2 schema", schema.contains(column))
+        }
+    }
+
+    @Test
     fun databaseModuleRegistersExplicitMigrationsWithoutDestructiveFallback() {
         val moduleFile = resolveDatabaseFile(
             "src/main/java/com/instatask/core/database/DatabaseModule.kt",
@@ -55,7 +74,7 @@ class DatabaseMigrationConfigTest {
 
     @Test
     fun registeredMigrationsFormAValidNonDestructiveChain() {
-        DatabaseMigrations.validateChain(DatabaseMigrations.ALL, currentVersion = 1)
+        DatabaseMigrations.validateChain(DatabaseMigrations.ALL, currentVersion = 2)
     }
 
     @Test(expected = IllegalArgumentException::class)

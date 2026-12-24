@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.instatask.core.model.TaskStatus
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -60,14 +61,32 @@ interface InstaTaskDao {
     @Query("SELECT * FROM tasks WHERE status = 'ACTIVE'")
     suspend fun getActiveTasks(): List<TaskEntity>
 
+    @Query("SELECT * FROM tasks ORDER BY createdAtEpochMs DESC")
+    fun observeAllTasks(): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks WHERE taskId = :taskId")
+    fun observeTaskById(taskId: String): Flow<TaskEntity?>
+
+    @Query("SELECT * FROM tasks WHERE taskId = :taskId")
+    suspend fun getTaskById(taskId: String): TaskEntity?
+
     @Query("SELECT * FROM tasks WHERE parentPlanId = :planId AND stepIndex = :stepIndex AND status = 'ACTIVE' LIMIT 1")
     suspend fun getActiveTaskForPlanStep(planId: String, stepIndex: Int): TaskEntity?
 
     @Query("SELECT * FROM reels WHERE linkedTaskId = :taskId AND reelType = 'TASK' LIMIT 1")
     suspend fun getTaskReel(taskId: String): ReelEntity?
 
+    @Query("SELECT * FROM reels WHERE linkedPlanId = :planId AND reelType = 'PLAN' LIMIT 1")
+    suspend fun getPlanReel(planId: String): ReelEntity?
+
     @Query("SELECT * FROM plans WHERE planId = :planId")
     suspend fun getPlanById(planId: String): PlanEntity?
+
+    @Query("SELECT * FROM plans WHERE planId = :planId")
+    fun observePlanById(planId: String): Flow<PlanEntity?>
+
+    @Query("SELECT * FROM plans ORDER BY updatedAtEpochMs DESC")
+    fun observeAllPlans(): Flow<List<PlanEntity>>
 
     @Query("SELECT * FROM plans WHERE status = 'ACTIVE'")
     suspend fun getActivePlans(): List<PlanEntity>
@@ -77,6 +96,12 @@ interface InstaTaskDao {
 
     @Query("UPDATE tasks SET status = 'COMPLETED' WHERE taskId = :taskId")
     suspend fun markTaskCompleted(taskId: String)
+
+    @Query("UPDATE tasks SET status = :status, updatedAtEpochMs = :updatedAtEpochMs WHERE taskId = :taskId")
+    suspend fun updateTaskStatus(taskId: String, status: TaskStatus, updatedAtEpochMs: Long)
+
+    @Query("DELETE FROM tasks WHERE taskId = :taskId")
+    suspend fun deleteTaskById(taskId: String)
 
     @Query("DELETE FROM reels WHERE linkedTaskId = :taskId AND reelType = 'TASK'")
     suspend fun deleteTaskReelsForTask(taskId: String)

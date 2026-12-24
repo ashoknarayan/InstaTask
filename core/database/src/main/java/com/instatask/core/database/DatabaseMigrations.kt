@@ -1,6 +1,7 @@
 package com.instatask.core.database
 
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Registry of explicit, non-destructive Room [Migration]s for [InstaTaskDatabase].
@@ -14,7 +15,18 @@ import androidx.room.migration.Migration
  * 3. Register the migration in [ALL] so [DatabaseModule] applies it on upgrade.
  */
 object DatabaseMigrations {
-    val ALL: Array<Migration> = emptyArray()
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN description TEXT")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN dueAtEpochMs INTEGER")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN estimatedMinutes INTEGER")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'MEDIUM'")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN updatedAtEpochMs INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE tasks SET updatedAtEpochMs = createdAtEpochMs")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
 
     internal fun validateChain(migrations: Array<Migration>, currentVersion: Int) {
         val seenPairs = mutableSetOf<Pair<Int, Int>>()

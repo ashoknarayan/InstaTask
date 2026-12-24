@@ -23,6 +23,9 @@ enum class PlanStatus { ACTIVE, COMPLETED, ARCHIVED }
 enum class TaskStatus { ACTIVE, COMPLETED }
 
 @Serializable
+enum class TaskPriority { LOW, MEDIUM, HIGH }
+
+@Serializable
 enum class MemorySource { CHAT_DUMP, ONBOARDING_WHY, COMPLETED_WIN, COMMENT_FEEDBACK, WEB_SNIPPET }
 
 enum class StopwatchRunState { IDLE, RUNNING, PAUSED }

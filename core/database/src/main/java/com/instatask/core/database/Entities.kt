@@ -28,6 +28,11 @@ data class TaskEntity(
     val totalFocusedMs: Long = 0L,
     val status: TaskStatus = TaskStatus.ACTIVE,
     val createdAtEpochMs: Long,
+    val description: String? = null,
+    val dueAtEpochMs: Long? = null,
+    val estimatedMinutes: Int? = null,
+    val priority: TaskPriority = TaskPriority.MEDIUM,
+    val updatedAtEpochMs: Long = createdAtEpochMs,
 )
 
 @Entity(
