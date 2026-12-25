@@ -1,6 +1,5 @@
 package com.instatask.feature.chat
 
-import android.app.Application
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,18 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
-import androidx.work.WorkManager
-import com.instatask.core.database.ChatMessageEntity
-import com.instatask.core.database.InstaTaskDao
-import com.instatask.core.worker.FeedOrdering
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import java.util.UUID
-import javax.inject.Inject
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.BorderStroke
@@ -30,30 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-
-@HiltViewModel
-class TalkViewModel @Inject constructor(
-    app: Application,
-    private val dao: InstaTaskDao,
-) : AndroidViewModel(app) {
-    val messages = dao.observeChatMessages()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    fun send(text: String) {
-        if (text.isBlank()) return
-        viewModelScope.launch {
-            dao.insertChatMessage(
-                ChatMessageEntity(
-                    messageId = UUID.randomUUID().toString(),
-                    isFromUser = true,
-                    text = text,
-                    createdAtEpochMs = System.currentTimeMillis(),
-                ),
-            )
-            FeedOrdering.enqueueBatch(WorkManager.getInstance(getApplication()))
-        }
-    }
-}
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,7 +28,8 @@ fun TalkWithMeScreen(
     var text by remember { mutableStateOf("") }
     var showPrompts by remember { mutableStateOf(true) }
 
-    val messages by viewModel.messages.collectAsState()
+    val uiState by viewModel.uiState.collectAsState()
+    val messages = uiState.messages
 
     val prompts = listOf(
         "What are your upcoming tasks or deadlines?",
@@ -235,6 +199,15 @@ fun TalkWithMeScreen(
                         }
                     }
                 }
+            }
+
+            if (uiState.isProcessing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text("Processing your message…", modifier = Modifier.padding(top = 6.dp))
+            }
+            if (uiState.hasError) {
+                Text("Couldn’t process that message. It’s saved; you can retry.")
+                TextButton(onClick = viewModel::retry) { Text("Retry") }
             }
 
             Spacer(Modifier.height(12.dp))
