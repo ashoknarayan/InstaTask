@@ -1,8 +1,4 @@
 package com.instatask.feature.feed
-import kotlin.time.Duration.Companion.seconds
-import android.os.SystemClock
-import kotlinx.coroutines.delay
-import com.instatask.core.model.StopwatchRunState
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -52,25 +48,7 @@ fun FeedScreen(
     val stopwatchReflection by viewModel.stopwatchReflection.collectAsState()
     val stopwatch by viewModel.stopwatchState.state.collectAsState()
 
-    var currentTime by remember {
-        mutableStateOf(SystemClock.elapsedRealtime())
-    }
 
-    LaunchedEffect(stopwatch.runState) {
-        while (stopwatch.runState == StopwatchRunState.RUNNING) {
-            currentTime = SystemClock.elapsedRealtime()
-            delay(1.seconds)
-        }
-    }
-
-    val elapsedMs = stopwatch.computeCurrentElapsedMs(currentTime)
-
-    val elapsedSeconds = elapsedMs / 1000
-    val hours = elapsedSeconds / 3600
-    val minutes = (elapsedSeconds % 3600) / 60
-    val seconds = elapsedSeconds % 60
-
-    val timeText = "%02d:%02d:%02d".format(hours, minutes, seconds)
     if (reels.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -115,52 +93,15 @@ fun FeedScreen(
                 },
             )
         }
-        if (stopwatch.runState != StopwatchRunState.IDLE) {
-            Card(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFF26344D)
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Focus session: ${stopwatch.taskTitle}",
-                        color = Color.White
-                    )
 
-                    Text(
-                        text = timeText,
-                        color = Color.White,
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+        ActiveFocusBanner(
+            state = stopwatch,
+            onPause = { viewModel.pauseStopwatch() },
+            onResume = { viewModel.resumeStopwatch() },
+            onStop = { viewModel.stopStopwatch() },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (stopwatch.runState == StopwatchRunState.RUNNING) {
-                            Button(onClick = { viewModel.pauseStopwatch() }) {
-                                Text("Pause")
-                            }
-                        } else {
-                            Button(onClick = { viewModel.resumeStopwatch() }) {
-                                Text("Resume")
-                            }
-                        }
-
-                        Button(onClick = { viewModel.stopStopwatch() }) {
-                            Text("Stop")
-                        }
-                    }
-                }
-            }
-        }
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
