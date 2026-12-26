@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
+import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import com.instatask.core.ai.ExtractedDelta
 import com.instatask.core.ai.LocalRagRetriever
 import com.instatask.core.ai.TaskIntelligenceEngine
+import com.instatask.core.database.ChatMessageEntity
 import com.instatask.core.database.CommentEntity
 import com.instatask.core.database.InstaTaskDao
 import com.instatask.core.database.InstaTaskDatabase
@@ -26,8 +28,11 @@ import com.instatask.core.model.TaskStatus
 import com.instatask.core.model.TimeBucket
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import kotlinx.coroutines.CancellationException
+import java.time.DateTimeException
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
 
 @HiltWorker
 class InterSessionBatchWorker @AssistedInject constructor(
@@ -39,7 +44,26 @@ class InterSessionBatchWorker @AssistedInject constructor(
     private val ragRetriever: LocalRagRetriever,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result = try {
+    private val processor = BatchWorkProcessor(
+        dao = dao,
+        aiEngine = aiEngine,
+        ragRetriever = ragRetriever,
+        runInTransaction = { block -> database.withTransaction { block() } },
+    )
+
+    override suspend fun doWork(): Result = processor.execute(runAttemptCount)
+}
+
+internal class BatchWorkProcessor(
+    private val dao: InstaTaskDao,
+    private val aiEngine: TaskIntelligenceEngine,
+    private val ragRetriever: LocalRagRetriever,
+    private val runInTransaction: suspend (suspend () -> Unit) -> Unit,
+    private val nowProvider: () -> Long = { System.currentTimeMillis() },
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val nowBucketProvider: () -> TimeBucket = { FeedRanker.currentTimeBucket(LocalTime.now().hour) },
+) {
+    suspend fun execute(runAttemptCount: Int): ListenableWorker.Result = try {
         val chats = dao.getUnprocessedChatMessages()
         val comments = dao.getUnprocessedComments()
 
@@ -58,10 +82,11 @@ class InterSessionBatchWorker @AssistedInject constructor(
             val prepared = prepareDelta(
                 batchKey = WorkerRecoveryPolicy.batchKey(chatIds, commentIds),
                 delta = delta,
+                chats = chats,
                 comments = comments,
                 activeTasks = activeTasks,
             )
-            database.withTransaction {
+            runInTransaction {
                 applyPreparedDelta(prepared)
                 if (chatIds.isNotEmpty()) dao.markChatsProcessed(chatIds)
                 if (commentIds.isNotEmpty()) dao.markCommentsProcessed(commentIds)
@@ -69,12 +94,12 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 rankAndPersistActiveDeck()
             }
         } else {
-            database.withTransaction {
+            runInTransaction {
                 ensureStarterDeckIfNeeded()
                 rankAndPersistActiveDeck()
             }
         }
-        Result.success()
+        ListenableWorker.Result.success()
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -83,24 +108,26 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 maxAttempts = WorkerRecoveryPolicy.MAX_BATCH_RETRY_ATTEMPTS,
             )
         ) {
-            Result.retry()
+            ListenableWorker.Result.retry()
         } else {
-            Result.failure()
+            ListenableWorker.Result.failure()
         }
     }
 
     private suspend fun prepareDelta(
         batchKey: String,
         delta: ExtractedDelta,
+        chats: List<ChatMessageEntity>,
         comments: List<CommentEntity>,
         activeTasks: List<TaskEntity>,
     ): PreparedBatch {
-        val now = System.currentTimeMillis()
+        val now = nowProvider()
         val memoryChunks = mutableListOf<MemoryChunkEntity>()
         val tasks = mutableListOf<TaskEntity>()
         val plans = mutableListOf<PlanEntity>()
         val reels = mutableListOf<ReelEntity>()
         val completions = mutableListOf<PreparedCompletion>()
+        val taskUpdates = mutableListOf<PreparedTaskUpdate>()
 
         delta.coreMotivations.forEachIndexed { index, motivation ->
             ragRetriever.buildMemoryChunk(
@@ -142,6 +169,25 @@ class InterSessionBatchWorker @AssistedInject constructor(
             )
         }
 
+        val completedSet = completions.map { it.task.taskId }.toSet()
+        for (update in delta.taskUpdates) {
+            if (update.taskId in completedSet) continue
+            val existing = activeTasks.find { it.taskId == update.taskId } ?: continue
+            val updatedTask = existing.copy(
+                title = update.newTitle?.trim()?.takeIf { it.isNotEmpty() } ?: existing.title,
+                preferredTimeOfDay = update.newTimeBucket ?: existing.preferredTimeOfDay,
+                isUrgentTimeCrunch = update.isUrgentTimeCrunch ?: existing.isUrgentTimeCrunch,
+                estimatedMinutes = update.estimatedMinutes?.takeIf { it > 0 } ?: existing.estimatedMinutes,
+                dueAtEpochMs = parseDeadlineIsoToEpochMs(update.deadlineIso) ?: existing.dueAtEpochMs,
+                updatedAtEpochMs = now,
+            )
+            if (updatedTask == existing.copy(updatedAtEpochMs = now)) continue
+            val reelType = taskReelType(updatedTask.isUrgentTimeCrunch)
+            val context = ragRetriever.retrieveTopK(updatedTask.title)
+            val markdown = aiEngine.generateReelMarkdown(reelType, updatedTask.title, context, emptyList())
+            taskUpdates.add(PreparedTaskUpdate(updatedTask = updatedTask, updatedReelMarkdown = markdown))
+        }
+
         delta.newTasks.forEachIndexed { index, draft ->
             val taskId = WorkerRecoveryPolicy.deterministicId(
                 "task",
@@ -158,10 +204,12 @@ class InterSessionBatchWorker @AssistedInject constructor(
                     preferredTimeOfDay = draft.timeBucket,
                     isUrgentTimeCrunch = draft.isUrgentTimeCrunch,
                     isRecurringDaily = draft.isRecurringDaily,
+                    dueAtEpochMs = parseDeadlineIsoToEpochMs(draft.deadlineIso),
+                    estimatedMinutes = draft.estimatedMinutes?.takeIf { it > 0 },
                     createdAtEpochMs = now,
                 ),
             )
-            val reelType = if (draft.isUrgentTimeCrunch) ReelType.MOTIVATIONAL else ReelType.TASK
+            val reelType = taskReelType(draft.isUrgentTimeCrunch)
             val context = ragRetriever.retrieveTopK(draft.title)
             val markdown = aiEngine.generateReelMarkdown(reelType, draft.title, context, emptyList())
             reels.add(
@@ -171,17 +219,9 @@ class InterSessionBatchWorker @AssistedInject constructor(
                     linkedTaskId = taskId,
                     linkedPlanId = null,
                     markdownContent = markdown,
-                    moodCategory = if (draft.isUrgentTimeCrunch) {
-                        MoodCategory.MOTIVATIONAL
-                    } else {
-                        MoodCategory.ENERGETIC
-                    },
+                    moodCategory = taskMoodCategory(draft.isUrgentTimeCrunch),
                     audioTrackId = null,
-                    backgroundThemeId = if (draft.isUrgentTimeCrunch) {
-                        "motivation_amber"
-                    } else {
-                        "energy_blue"
-                    },
+                    backgroundThemeId = taskThemeId(draft.isUrgentTimeCrunch),
                     createdAtEpochMs = now,
                 ),
             )
@@ -249,12 +289,21 @@ class InterSessionBatchWorker @AssistedInject constructor(
             )?.let(reels::add)
         }
 
+        val assistantReply = buildAssistantReply(
+            batchKey = batchKey,
+            chats = chats,
+            delta = delta,
+            createdAtEpochMs = now,
+        )
+
         return PreparedBatch(
             memoryChunks = memoryChunks,
             completions = completions,
+            taskUpdates = taskUpdates,
             tasks = tasks,
             plans = plans,
             reels = reels,
+            assistantReply = assistantReply,
         )
     }
 
@@ -277,12 +326,75 @@ class InterSessionBatchWorker @AssistedInject constructor(
             }
         }
 
+        for (update in prepared.taskUpdates) {
+            val updated = update.updatedTask
+            if (updated.taskId !in currentlyActiveIds) continue
+            dao.upsertTask(updated)
+            dao.getTaskReel(updated.taskId)?.let { existingReel ->
+                dao.updateReels(
+                    listOf(
+                        existingReel.copy(
+                            reelType = taskReelType(updated.isUrgentTimeCrunch),
+                            markdownContent = update.updatedReelMarkdown,
+                            moodCategory = taskMoodCategory(updated.isUrgentTimeCrunch),
+                            backgroundThemeId = taskThemeId(updated.isUrgentTimeCrunch),
+                        ),
+                    ),
+                )
+            }
+        }
+
         prepared.tasks.forEach { dao.upsertTask(it) }
         prepared.plans.forEach { dao.upsertPlan(it) }
         if (prepared.reels.isNotEmpty()) {
             dao.upsertReels(prepared.reels)
         }
+        prepared.assistantReply?.let { dao.insertChatMessage(it) }
     }
+
+    private fun buildAssistantReply(
+        batchKey: String,
+        chats: List<ChatMessageEntity>,
+        delta: ExtractedDelta,
+        createdAtEpochMs: Long,
+    ): ChatMessageEntity? {
+        if (chats.none { it.isFromUser }) return null
+        val sections = mutableListOf<String>()
+        delta.understandingSummary?.trim()?.takeIf { it.isNotEmpty() }?.let(sections::add)
+        if (delta.clarificationQuestions.isNotEmpty()) {
+            sections += delta.clarificationQuestions.joinToString("\n") { question -> "- $question" }
+        }
+        if (sections.isEmpty()) return null
+        return ChatMessageEntity(
+            messageId = WorkerRecoveryPolicy.deterministicId("assistant-reply", batchKey),
+            isFromUser = false,
+            text = sections.joinToString("\n\n"),
+            isProcessedByWorker = true,
+            createdAtEpochMs = createdAtEpochMs,
+        )
+    }
+
+    private fun parseDeadlineIsoToEpochMs(deadlineIso: String?): Long? {
+        val raw = deadlineIso?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return try {
+            LocalDate.parse(raw)
+                .atTime(LocalTime.MAX)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        } catch (_: DateTimeException) {
+            null
+        }
+    }
+
+    private fun taskReelType(isUrgent: Boolean): ReelType =
+        if (isUrgent) ReelType.MOTIVATIONAL else ReelType.TASK
+
+    private fun taskMoodCategory(isUrgent: Boolean): MoodCategory =
+        if (isUrgent) MoodCategory.MOTIVATIONAL else MoodCategory.ENERGETIC
+
+    private fun taskThemeId(isUrgent: Boolean): String =
+        if (isUrgent) "motivation_amber" else "energy_blue"
 
     private suspend fun prepareNextPlanStepPayload(
         planId: String,
@@ -316,7 +428,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
             steps = result.updatedSteps,
             currentStepIndex = result.newCurrentStepIndex,
             status = result.newStatus,
-            updatedAtEpochMs = System.currentTimeMillis(),
+            updatedAtEpochMs = nowProvider(),
         )
         dao.updatePlan(updatedPlan)
         dao.updatePlanReelMarkdown(
@@ -403,7 +515,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
 
     private suspend fun ensureStarterDeckIfNeeded() {
         if (dao.activeDeckCount() > 0) return
-        val now = System.currentTimeMillis()
+        val now = nowProvider()
         val starter = listOf(
             starterReel(
                 "starter-motivation",
@@ -469,7 +581,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
             reels = reels,
             tasks = dao.getActiveTasks(),
             activePlans = dao.getActivePlans(),
-            nowBucket = FeedRanker.currentTimeBucket(LocalTime.now().hour),
+            nowBucket = nowBucketProvider(),
         )
         dao.updateReels(
             ranked.mapIndexed { index, reel ->
@@ -484,15 +596,22 @@ class InterSessionBatchWorker @AssistedInject constructor(
     private data class PreparedBatch(
         val memoryChunks: List<MemoryChunkEntity>,
         val completions: List<PreparedCompletion>,
+        val taskUpdates: List<PreparedTaskUpdate>,
         val tasks: List<TaskEntity>,
         val plans: List<PlanEntity>,
         val reels: List<ReelEntity>,
+        val assistantReply: ChatMessageEntity?,
     )
 
     private data class PreparedCompletion(
         val task: TaskEntity,
         val winChunk: MemoryChunkEntity?,
         val nextStepPayload: PreparedPlanStep?,
+    )
+
+    private data class PreparedTaskUpdate(
+        val updatedTask: TaskEntity,
+        val updatedReelMarkdown: String,
     )
 
     private data class PreparedPlanStep(
