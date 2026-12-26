@@ -202,6 +202,51 @@ class BatchDeltaCoordinatorTest {
         assertEquals(listOf("Read book"), delta.newTasks.map { it.title })
     }
 
+    @Test
+    fun unknownCompletedAndUpdateTaskIdsAreFilteredOut() = runBlocking {
+        val engineWithBadIds = object : com.instatask.core.ai.TaskIntelligenceEngine {
+            override suspend fun isModelReady(): Boolean = true
+            override suspend fun extractUserDelta(
+                rawNotesAndComments: List<String>,
+                activeTasks: List<Pair<String, String>>,
+            ) = com.instatask.core.ai.ExtractedDelta(
+                completedTaskIds = listOf("ghost", "t1", "t1"),
+                taskUpdates = listOf(
+                    com.instatask.core.ai.ExtractedTaskUpdate(taskId = "ghost", newTitle = "Nope"),
+                    com.instatask.core.ai.ExtractedTaskUpdate(taskId = " t1 ", newTitle = "  "),
+                    com.instatask.core.ai.ExtractedTaskUpdate(taskId = "t1", newTimeBucket = TimeBucket.EVENING),
+                    com.instatask.core.ai.ExtractedTaskUpdate(taskId = "t1", newTimeBucket = TimeBucket.NIGHT),
+                ),
+            )
+
+            override suspend fun generateReelMarkdown(
+                reelType: com.instatask.core.model.ReelType,
+                subjectTitle: String,
+                ragContextSnippets: List<String>,
+                likedStyleExamples: List<String>,
+            ) = ""
+        }
+
+        val delta = BatchDeltaCoordinator.extractDelta(
+            chats = listOf(
+                ChatMessageEntity(
+                    messageId = "m1",
+                    isFromUser = true,
+                    text = "Update t1",
+                    createdAtEpochMs = 100L,
+                ),
+            ),
+            comments = emptyList(),
+            activeTasks = listOf(activeTask("t1", "Existing task")),
+            aiEngine = engineWithBadIds,
+        )
+
+        assertEquals(listOf("t1"), delta.completedTaskIds)
+        assertEquals(1, delta.taskUpdates.size)
+        assertEquals("t1", delta.taskUpdates.single().taskId)
+        assertEquals(TimeBucket.EVENING, delta.taskUpdates.single().newTimeBucket)
+    }
+
     private fun activeTask(id: String, title: String) = TaskEntity(
         taskId = id,
         parentPlanId = null,
