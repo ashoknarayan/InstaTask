@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.instatask.core.model.TaskStatus
 import kotlinx.coroutines.flow.Flow
@@ -93,6 +94,17 @@ interface InstaTaskDao {
 
     @Query("UPDATE tasks SET totalFocusedMs = totalFocusedMs + :deltaMs WHERE taskId = :taskId")
     suspend fun addFocusedTime(taskId: String, deltaMs: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertFocusSessionIfAbsent(session: FocusSessionEntity): Long
+
+    @Transaction
+    suspend fun recordCompletedFocusSession(session: FocusSessionEntity): Boolean {
+        val rowId = insertFocusSessionIfAbsent(session)
+        if (rowId == -1L) return false
+        addFocusedTime(session.taskId, session.durationMs)
+        return true
+    }
 
     @Query("UPDATE tasks SET status = 'COMPLETED' WHERE taskId = :taskId")
     suspend fun markTaskCompleted(taskId: String)

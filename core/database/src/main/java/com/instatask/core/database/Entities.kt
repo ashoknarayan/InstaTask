@@ -67,6 +67,15 @@ data class CommentEntity(
     val stopwatchSessionMs: Long?,
     val isProcessedByWorker: Boolean = false,
     val createdAtEpochMs: Long,
+    val sessionId: String? = null,
+)
+
+@Entity(tableName = "focus_sessions", indices = [Index("taskId")])
+data class FocusSessionEntity(
+    @PrimaryKey val sessionId: String,
+    val taskId: String,
+    val durationMs: Long,
+    val completedAtEpochMs: Long,
 )
 
 @Entity(tableName = "chat_messages")

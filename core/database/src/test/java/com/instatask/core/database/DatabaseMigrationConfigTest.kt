@@ -73,8 +73,26 @@ class DatabaseMigrationConfigTest {
     }
 
     @Test
+    fun exportedV3SchemaContainsFocusSessionsAndCommentSessionId() {
+        val schemaFile = resolveDatabaseFile(
+            "schemas/com.instatask.core.database.InstaTaskDatabase/3.json",
+        )
+        assertNotNull("Expected exported Room v3 schema JSON to exist", schemaFile)
+
+        val schema = schemaFile!!.readText()
+        assertTrue("Expected schema version 3", schema.contains("\"version\": 3"))
+        assertTrue("Expected focus_sessions table in v3 schema", schema.contains("\"focus_sessions\""))
+        assertTrue(schema.contains("index_focus_sessions_taskId"))
+        assertTrue("Expected sessionId column in v3 schema", schema.contains("\"columnName\": \"sessionId\""))
+        assertTrue(
+            "Expected MIGRATION_2_3 (2 -> 3) registered in DatabaseMigrations.ALL",
+            DatabaseMigrations.ALL.any { it.startVersion == 2 && it.endVersion == 3 },
+        )
+    }
+
+    @Test
     fun registeredMigrationsFormAValidNonDestructiveChain() {
-        DatabaseMigrations.validateChain(DatabaseMigrations.ALL, currentVersion = 2)
+        DatabaseMigrations.validateChain(DatabaseMigrations.ALL, currentVersion = 3)
     }
 
     @Test(expected = IllegalArgumentException::class)
