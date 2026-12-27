@@ -12,8 +12,9 @@ import androidx.room.TypeConverters
         CommentEntity::class,
         ChatMessageEntity::class,
         MemoryChunkEntity::class,
+        FocusSessionEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

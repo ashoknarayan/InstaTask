@@ -26,7 +26,21 @@ object DatabaseMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `focus_sessions` (`sessionId` TEXT NOT NULL, `taskId` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `completedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`sessionId`))",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_focus_sessions_taskId` ON `focus_sessions` (`taskId`)",
+            )
+            db.execSQL(
+                "ALTER TABLE `comments` ADD COLUMN `sessionId` TEXT",
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
     internal fun validateChain(migrations: Array<Migration>, currentVersion: Int) {
         val seenPairs = mutableSetOf<Pair<Int, Int>>()
