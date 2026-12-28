@@ -46,6 +46,16 @@ class PlanRepository(
             PlanActionResult.SUCCESS
         }
 
+    /** For the Approve button: saves the edits, then approves. A second tap changes nothing. */
+    suspend fun saveAndApprove(planId: String, goalTitle: String, edits: List<StepEdit>): PlanActionResult =
+        transaction {
+            val plan = dao.getPlanById(planId) ?: return@transaction PlanActionResult.NOT_FOUND
+            if (plan.status == PlanStatus.ACTIVE) return@transaction PlanActionResult.ALREADY_APPROVED
+            if (plan.status != PlanStatus.PROPOSED) return@transaction PlanActionResult.NOT_ALLOWED
+            val saved = saveEdits(planId, goalTitle, edits)
+            if (saved == PlanActionResult.SUCCESS) approve(planId) else saved
+        }
+
     /** Safe to call twice: a second call changes nothing. */
     suspend fun approve(planId: String): PlanActionResult = transaction {
         val plan = dao.getPlanById(planId) ?: return@transaction PlanActionResult.NOT_FOUND

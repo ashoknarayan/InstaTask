@@ -32,6 +32,9 @@ class PlanReviewViewModel @Inject constructor(
     fun saveEdits(planId: String, goalTitle: String, steps: List<StepEdit>) =
         perform { repository.saveEdits(planId, goalTitle, steps) }
 
+    fun saveAndApprove(planId: String, goalTitle: String, steps: List<StepEdit>) =
+        perform { repository.saveAndApprove(planId, goalTitle, steps) }
+
     fun approve(planId: String) = perform { repository.approve(planId) }
 
     fun discard(planId: String) = perform { repository.discard(planId) }

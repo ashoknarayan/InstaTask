@@ -37,6 +37,16 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun saveAndApproveTwiceDoesNotDuplicateSteps() = runBlocking {
+        seed()
+        val edits = listOf(StepEdit(1, "Practise"), StepEdit(null, "Revise"))
+        assertEquals(PlanActionResult.SUCCESS, repository.saveAndApprove("p", "Finals", edits))
+        assertEquals(PlanActionResult.ALREADY_APPROVED, repository.saveAndApprove("p", "Finals", edits))
+        assertEquals(listOf("Practise", "Revise"), dao.plans.getValue("p").steps.map { it.title })
+        assertEquals(listOf("Practise"), dao.tasks.values.map { it.title })
+    }
+
+    @Test
     fun editingProposedPlanReordersStepsWithoutCreatingTasks() = runBlocking {
         seed()
         val result = repository.saveEdits("p", "Finals", listOf(StepEdit(1, "Practise"), StepEdit(null, "Revise")))
