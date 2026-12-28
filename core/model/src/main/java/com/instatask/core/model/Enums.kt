@@ -17,7 +17,7 @@ enum class TimeBucket { MORNING, AFTERNOON, EVENING, NIGHT, ANY }
 enum class StepStatus { COMPLETED, CURRENT, PENDING }
 
 @Serializable
-enum class PlanStatus { ACTIVE, COMPLETED, ARCHIVED }
+enum class PlanStatus { PROPOSED, ACTIVE, COMPLETED, ARCHIVED }
 
 @Serializable
 enum class TaskStatus { ACTIVE, COMPLETED }
