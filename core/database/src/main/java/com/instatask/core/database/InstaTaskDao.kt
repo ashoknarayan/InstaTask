@@ -25,8 +25,14 @@ interface InstaTaskDao {
     @Query("SELECT * FROM reels WHERE reelId = :reelId")
     suspend fun getReel(reelId: String): ReelEntity?
 
+    @Query("SELECT * FROM reels ORDER BY createdAtEpochMs ASC")
+    suspend fun getAllReels(): List<ReelEntity>
+
     @Query("SELECT * FROM comments WHERE reelId = :reelId ORDER BY createdAtEpochMs ASC")
     fun observeCommentsForReel(reelId: String): Flow<List<CommentEntity>>
+
+    @Query("SELECT * FROM comments ORDER BY createdAtEpochMs ASC")
+    suspend fun getAllComments(): List<CommentEntity>
 
     @Query("UPDATE reels SET isLiked = :liked WHERE reelId = :reelId")
     suspend fun setReelLiked(reelId: String, liked: Boolean)
@@ -49,6 +55,9 @@ interface InstaTaskDao {
     @Query("SELECT * FROM chat_messages ORDER BY createdAtEpochMs ASC")
     fun observeChatMessages(): Flow<List<ChatMessageEntity>>
 
+    @Query("SELECT * FROM chat_messages ORDER BY createdAtEpochMs ASC")
+    suspend fun getAllChatMessages(): List<ChatMessageEntity>
+
     @Query("SELECT * FROM comments WHERE isProcessedByWorker = 0 ORDER BY createdAtEpochMs ASC")
     suspend fun getUnprocessedComments(): List<CommentEntity>
 
@@ -63,6 +72,9 @@ interface InstaTaskDao {
 
     @Query("SELECT * FROM tasks ORDER BY createdAtEpochMs DESC")
     fun observeAllTasks(): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks ORDER BY createdAtEpochMs ASC")
+    suspend fun getAllTasks(): List<TaskEntity>
 
     @Query("SELECT * FROM tasks WHERE taskId = :taskId")
     fun observeTaskById(taskId: String): Flow<TaskEntity?>
@@ -87,6 +99,9 @@ interface InstaTaskDao {
 
     @Query("SELECT * FROM plans ORDER BY updatedAtEpochMs DESC")
     fun observeAllPlans(): Flow<List<PlanEntity>>
+
+    @Query("SELECT * FROM plans ORDER BY updatedAtEpochMs DESC")
+    suspend fun getAllPlans(): List<PlanEntity>
 
     @Query("SELECT * FROM plans WHERE status = 'ACTIVE'")
     suspend fun getActivePlans(): List<PlanEntity>

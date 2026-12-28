@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.lang.reflect.Proxy
 
 class DatabaseMigrationConfigTest {
     @Test
@@ -94,6 +95,47 @@ class DatabaseMigrationConfigTest {
             override fun migrate(db: SupportSQLiteDatabase) = Unit
         }
         DatabaseMigrations.validateChain(arrayOf(bad), currentVersion = 2)
+    }
+
+    @Test
+    fun migration1To2ExecutesNonDestructiveAdditiveSqlAlignedWithV2Schema() {
+        val executedStatements = mutableListOf<String>()
+        val db = Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java),
+        ) { _, method, args ->
+            if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
+                executedStatements.add(args[0] as String)
+            }
+            null
+        } as SupportSQLiteDatabase
+
+        DatabaseMigrations.MIGRATION_1_2.migrate(db)
+
+        assertTrue(executedStatements.isNotEmpty())
+        assertTrue(
+            "Expected only non-destructive ALTER TABLE / UPDATE statements",
+            executedStatements.none { sql ->
+                sql.contains("DROP TABLE", ignoreCase = true) ||
+                    sql.contains("DELETE FROM", ignoreCase = true)
+            },
+        )
+        listOf(
+            "description",
+            "dueAtEpochMs",
+            "estimatedMinutes",
+            "priority",
+            "updatedAtEpochMs",
+        ).forEach { column ->
+            assertTrue(
+                "Expected MIGRATION_1_2 to add column $column",
+                executedStatements.any { it.contains("ADD COLUMN $column", ignoreCase = true) },
+            )
+        }
+        assertTrue(
+            "Expected MIGRATION_1_2 to backfill updatedAtEpochMs from createdAtEpochMs",
+            executedStatements.any { it.contains("SET updatedAtEpochMs = createdAtEpochMs") },
+        )
     }
 
     private fun resolveDatabaseFile(relativeToModule: String): File? =
