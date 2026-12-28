@@ -50,6 +50,25 @@ class ExtractionResponseParserTest {
     }
 
     @Test
+    fun parsesProseAroundFencedAndRawJson() {
+        val fenced = """
+            Here is the JSON:
+            ```json
+            {"newTasks":[{"title":"Walk"}]}
+            ```
+            That is the extraction.
+        """.trimIndent()
+        val rawJson = """Here is the JSON: {"newTasks":[{"title":"Walk"}]} That is the extraction."""
+
+        listOf(fenced, rawJson).forEach { raw ->
+            val outcome = ExtractionResponseParser.parse(raw)
+
+            assertTrue(outcome is ExtractionOutcome.Success)
+            assertEquals("Walk", (outcome as ExtractionOutcome.Success).delta.newTasks.single().title)
+        }
+    }
+
+    @Test
     fun parsesMinimalJsonUsingContractDefaults() {
         val outcome = ExtractionResponseParser.parse("""{"newTasks":[{"title":"Buy milk"}]}""")
 
@@ -61,6 +80,30 @@ class ExtractionResponseParserTest {
         assertTrue(delta.taskUpdates.isEmpty())
         assertTrue(delta.clarificationQuestions.isEmpty())
         assertEquals(null, delta.understandingSummary)
+    }
+
+    @Test
+    fun blankOutputReturnsFailureWithOriginalOutput() {
+        listOf("", " ", "\n\t").forEach { raw ->
+            val outcome = ExtractionResponseParser.parse(raw)
+
+            assertTrue(outcome is ExtractionOutcome.Failure)
+            val failure = outcome as ExtractionOutcome.Failure
+            assertTrue(failure.reason.isNotBlank())
+            assertEquals(raw, failure.rawOutput)
+        }
+    }
+
+    @Test
+    fun unclosedThinkBlockReturnsFailureWithOriginalOutput() {
+        val raw = "<think>Still reasoning..."
+
+        val outcome = ExtractionResponseParser.parse(raw)
+
+        assertTrue(outcome is ExtractionOutcome.Failure)
+        val failure = outcome as ExtractionOutcome.Failure
+        assertTrue(failure.reason.contains("unclosed <think>"))
+        assertEquals(raw, failure.rawOutput)
     }
 
     @Test

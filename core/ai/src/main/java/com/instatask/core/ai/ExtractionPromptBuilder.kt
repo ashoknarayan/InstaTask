@@ -11,7 +11,7 @@ object ExtractionPromptBuilder {
     private const val JSON_OUTPUT_INSTRUCTIONS = """
         Return exactly one JSON object matching this schema; no markdown, prose, or <think> tags:
         {"newTasks":[{"title":"string","timeBucket":"MORNING|AFTERNOON|EVENING|NIGHT|ANY","isUrgentTimeCrunch":false,"isRecurringDaily":false,"deadlineText":null,"deadlineIso":null,"estimatedMinutes":null,"dependsOnTitles":[]}],"newGoals":[{"goalTitle":"string","orderedSteps":[],"requiresExternalFacts":false,"suggestedSearchQuery":null,"deadlineText":null,"deadlineIso":null}],"completedTaskIds":[],"coreMotivations":[],"needsWebLookupQuery":null,"taskUpdates":[{"taskId":"active task ID","newTitle":null,"newTimeBucket":null,"isUrgentTimeCrunch":null,"deadlineText":null,"deadlineIso":null,"estimatedMinutes":null}],"clarificationQuestions":[],"understandingSummary":null}
-        Use null for unknown optional values and [] for empty lists. Do not invent task IDs.
+        Use null for unknown optional values and [] for empty lists. Do not invent task IDs or dates.
     """
 
     fun buildExtractionPrompt(
