@@ -74,8 +74,9 @@ private val OverdueTint = Color(0xFFF87171)
 fun TasksScreen(
     onBack: () -> Unit,
     onOpenFeed: (taskId: String?, planId: String?) -> Unit,
+    onOpenPlanReview: (String) -> Unit = {},
     viewModel: TasksViewModel = hiltViewModel(),
-) {
+){
     val uiState by viewModel.uiState.collectAsState()
 
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -181,6 +182,7 @@ fun TasksScreen(
                                 onReschedule = { reschedulingTask = task },
                                 onDelete = { deletingTask = task },
                                 onOpenPlan = { plan -> detailPlan = plan },
+                                onOpenPlanReview = onOpenPlanReview,
                             )
                         }
                     }
@@ -213,6 +215,7 @@ fun TasksScreen(
                                 onReschedule = { reschedulingTask = task },
                                 onDelete = { deletingTask = task },
                                 onOpenPlan = { plan -> detailPlan = plan },
+                                onOpenPlanReview = onOpenPlanReview,
                             )
                         }
                     }
@@ -245,6 +248,7 @@ fun TasksScreen(
                                 onReschedule = { reschedulingTask = task },
                                 onDelete = { deletingTask = task },
                                 onOpenPlan = { plan -> detailPlan = plan },
+                                onOpenPlanReview = onOpenPlanReview,
                             )
                         }
                     }
@@ -277,6 +281,7 @@ fun TasksScreen(
                                 onReschedule = { reschedulingTask = task },
                                 onDelete = { deletingTask = task },
                                 onOpenPlan = { plan -> detailPlan = plan },
+                                onOpenPlanReview = onOpenPlanReview,
                             )
                         }
                     }
@@ -469,6 +474,7 @@ private fun TaskItemCard(
     onReschedule: () -> Unit,
     onDelete: () -> Unit,
     onOpenPlan: (PlanEntity) -> Unit,
+    onOpenPlanReview: (String) -> Unit,
 ) {
     val isCompleted = task.status == TaskStatus.COMPLETED
     Surface(
@@ -568,6 +574,16 @@ private fun TaskItemCard(
                         colors = AssistChipDefaults.assistChipColors(
                             labelColor = TasksAccent,
                         ),
+                    )
+                }
+                if (parentPlan?.status?.name == "PROPOSED") {
+                    AssistChip(
+                        onClick = {
+                            onOpenPlanReview(parentPlan.planId)
+                        },
+                        label = {
+                            Text("Review plan")
+                        },
                     )
                 }
             }
