@@ -43,6 +43,7 @@ fun FeedScreen(
     onOpenTalkWithMe: () -> Unit,
     onOpenVault: () -> Unit,
     onOpenTasks: () -> Unit = {},
+    onOpenPlanReview: (String) -> Unit = {},
     targetTaskId: String? = null,
     targetPlanId: String? = null,
     onTargetConsumed: () -> Unit = {},
@@ -109,7 +110,13 @@ fun FeedScreen(
                     when (reels[page].reelType) {
                         ReelType.TASK -> viewModel.startTask(reels[page])
                         ReelType.PERMISSION -> viewModel.approvePermission(reels[page])
-                        ReelType.PLAN, ReelType.MOTIVATIONAL, ReelType.INFO ->
+                        ReelType.PLAN -> {
+                            reels[page].linkedPlanId?.let { planId ->
+                                onOpenPlanReview(planId)
+                            }
+                        }
+
+                        ReelType.MOTIVATIONAL, ReelType.INFO ->
                             viewModel.toggleStar(reels[page])
                     }
                 },
@@ -254,12 +261,15 @@ private fun ReelCard(
                 when (reel.reelType) {
                     ReelType.TASK -> Icons.Default.Timer
                     ReelType.PERMISSION -> Icons.Default.Check
-                    ReelType.PLAN, ReelType.MOTIVATIONAL, ReelType.INFO -> Icons.Default.Star
+                    ReelType.PLAN -> Icons.Default.Check
+                    ReelType.MOTIVATIONAL, ReelType.INFO -> Icons.Default.Star
                 },
                 when (reel.reelType) {
                     ReelType.TASK -> "Start focus"
                     ReelType.PERMISSION -> "Approve lookup"
-                    else -> if (reel.isStarred) "Unstar" else "Star"
+                    ReelType.PLAN -> "Review plan"
+                    ReelType.MOTIVATIONAL, ReelType.INFO ->
+                        if (reel.isStarred) "Unstar" else "Star"
                 },
                 onAction,
             )

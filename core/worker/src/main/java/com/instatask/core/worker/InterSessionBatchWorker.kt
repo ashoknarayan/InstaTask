@@ -199,7 +199,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 PlanStep(
                     index = stepIndex,
                     title = title,
-                    status = if (stepIndex == 0) StepStatus.CURRENT else StepStatus.PENDING,
+                    status = StepStatus.PENDING,
                 )
             }
             val plan = PlanEntity(
@@ -208,7 +208,7 @@ class InterSessionBatchWorker @AssistedInject constructor(
                 planReelId = planReelId,
                 steps = steps,
                 currentStepIndex = steps.firstOrNull()?.index ?: 0,
-                status = if (steps.isEmpty()) PlanStatus.COMPLETED else PlanStatus.ACTIVE,
+                status = PlanStatus.PROPOSED,
                 updatedAtEpochMs = now,
             )
             plans.add(plan)
@@ -218,18 +218,17 @@ class InterSessionBatchWorker @AssistedInject constructor(
                     reelType = ReelType.PLAN,
                     linkedTaskId = null,
                     linkedPlanId = planId,
-                    markdownContent = PlanMarkdownFormatter.renderPlanReel(goal.goalTitle, steps),
+                    markdownContent = PlanMarkdownFormatter.renderPlanReel(
+                        goalTitle = goal.goalTitle,
+                        steps = steps,
+                        isProposed = true,
+                    ),
                     moodCategory = MoodCategory.PEACEFUL,
                     audioTrackId = null,
                     backgroundThemeId = "calm_mint",
                     createdAtEpochMs = now,
                 ),
             )
-            steps.firstOrNull()?.let { step ->
-                val stepPayload = buildPlanStepPayload(plan, step, now)
-                tasks.add(stepPayload.task)
-                reels.add(stepPayload.reel)
-            }
             if (goal.requiresExternalFacts) {
                 buildPermissionReel(
                     batchKey = batchKey,
