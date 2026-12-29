@@ -36,6 +36,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.instatask.core.database.CommentEntity
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -51,6 +60,32 @@ fun FeedScreen(
     val reels by viewModel.reels.collectAsState()
     val stopwatchReflection by viewModel.stopwatchReflection.collectAsState()
     val stopwatch by viewModel.stopwatchState.state.collectAsState()
+    val context = LocalContext.current
+    var pendingReelId by rememberSaveable { mutableStateOf<String?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        pendingReelId?.let { reelId ->
+            reels.find { it.reelId == reelId }?.let {
+                viewModel.startTask(it)
+            }
+        }
+        pendingReelId = null
+    }
+    fun startFocus(reel: ReelEntity) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingReelId = reel.reelId
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startTask(reel)
+        }
+    }
 
     var currentTime by remember {
         mutableStateOf(SystemClock.elapsedRealtime())
@@ -107,7 +142,7 @@ fun FeedScreen(
                 onComment = { commentReel = reels[page] },
                 onAction = {
                     when (reels[page].reelType) {
-                        ReelType.TASK -> viewModel.startTask(reels[page])
+                        ReelType.TASK -> startFocus(reels[page])
                         ReelType.PERMISSION -> viewModel.approvePermission(reels[page])
                         ReelType.PLAN, ReelType.MOTIVATIONAL, ReelType.INFO ->
                             viewModel.toggleStar(reels[page])
