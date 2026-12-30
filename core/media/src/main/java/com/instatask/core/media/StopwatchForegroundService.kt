@@ -58,10 +58,14 @@ class StopwatchForegroundService : Service() {
                 updateNotification(paused = false)
             }
             ACTION_STOP -> {
-                val completed = stopwatchState.stop(now)
+                val completed = stopwatchState.stop(now)?: run {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 completed.taskId?.let { taskId ->
                     scope.launch { dao.addFocusedTime(taskId, completed.accumulatedMs) }
-                    stopwatchState.emitCompletedSession(taskId, completed.accumulatedMs)
+                    completed.sessionId?.let { sessionId ->
+                    stopwatchState.emitCompletedSession(taskId, completed.accumulatedMs, sessionId)}
                 }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
