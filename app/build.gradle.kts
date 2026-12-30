@@ -34,6 +34,7 @@ dependencies {
     implementation(project(":feature:feed"))
     implementation(project(":feature:chat"))
     implementation(project(":feature:vault"))
+    implementation(project(":feature:tasks"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

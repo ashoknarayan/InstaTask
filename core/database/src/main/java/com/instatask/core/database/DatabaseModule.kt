@@ -16,7 +16,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): InstaTaskDatabase =
         Room.databaseBuilder(context, InstaTaskDatabase::class.java, "instatask.db")
-            .fallbackToDestructiveMigration()
+            .addMigrations(*DatabaseMigrations.ALL)
             .build()
 
     @Provides
