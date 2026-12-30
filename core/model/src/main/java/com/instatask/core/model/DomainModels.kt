@@ -33,6 +33,7 @@ data class ActiveStopwatchState(
     val runState: StopwatchRunState,
     val accumulatedMs: Long,
     val lastResumedRealtimeMs: Long,
+    val sessionId: String? = null,
 ) {
     fun computeCurrentElapsedMs(nowRealtimeMs: Long): Long = when (runState) {
         StopwatchRunState.IDLE -> 0L
