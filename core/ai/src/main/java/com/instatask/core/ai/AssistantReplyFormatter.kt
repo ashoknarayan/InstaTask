@@ -9,7 +9,7 @@ object AssistantReplyFormatter {
         // New tasks
         for (task in delta.newTasks) {
             val details = mutableListOf<String>()
-            if (task.timeBucket != TimeBucket.ANY) details.add("for the ${task.timeBucket.name.lowercase()}")
+            if (task.timeBucket != TimeBucket.ANY) details.add("for the ${task.timeBucket.name.lowercase().replace('_', ' ')}")
             if (task.isUrgentTimeCrunch) details.add("urgent")
             if (task.isRecurringDaily) details.add("repeats daily")
 
@@ -37,7 +37,7 @@ object AssistantReplyFormatter {
 
         // Completed tasks
         val titles = activeTasks.toMap()   // taskId -> title
-        for (id in delta.completedTaskIds) {
+        for (id in delta.completedTaskIds.distinct()) {
             val title = titles[id] ?: continue   // skip an unknown ID
             lines.add("Task completed: $title")
         }
@@ -51,7 +51,10 @@ object AssistantReplyFormatter {
         val queries = (
                 listOfNotNull(delta.needsWebLookupQuery) +
                         delta.newGoals.mapNotNull { it.suggestedSearchQuery }
-                ).distinct()
+                )
+            .map {it.trim()}
+            .filter {it.isNotBlank()}        //drops the empty string
+            .distinct()
 
         for (query in queries) {
             lines.add("Noted to look up: $query")

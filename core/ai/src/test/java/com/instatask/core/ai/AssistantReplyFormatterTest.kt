@@ -6,11 +6,9 @@ import org.junit.Test
 
 class AssistantReplyFormatterTest {
 
-    private val assistant = AssistantReplyFormatter
-
     @Test
     fun nothingExtracted() {
-        val reply = assistant.format(ExtractedDelta(), emptyList())
+        val reply = AssistantReplyFormatter.format(ExtractedDelta(), emptyList())
 
         assertEquals("Please tell what to track.", reply)
     }
@@ -19,7 +17,7 @@ class AssistantReplyFormatterTest {
     fun newTaskIsConfirmed(){
         val delta = ExtractedDelta(newTasks = listOf(ExtractedTaskDraft(title = "Gym")))
 
-        val reply = assistant.format(delta, emptyList())
+        val reply = AssistantReplyFormatter.format(delta, emptyList())
 
         assertEquals("Added task: Gym\nWhen would you like to do Gym?", reply)
     }
@@ -28,7 +26,7 @@ class AssistantReplyFormatterTest {
     fun addTimeUrgencyAndRecurringCheck(){
         val delta = ExtractedDelta(newTasks = listOf(ExtractedTaskDraft(title = "Gym", timeBucket = TimeBucket.MORNING, isUrgentTimeCrunch = true, isRecurringDaily = true)))
 
-        val reply = assistant.format(delta, emptyList())
+        val reply = AssistantReplyFormatter.format(delta, emptyList())
 
         assertEquals("Added task: Gym (for the morning, urgent, repeats daily)", reply)
     }
@@ -106,5 +104,14 @@ class AssistantReplyFormatterTest {
                     "Noted to look up: Kotlin course",
             reply,
         )
+    }
+
+    @Test
+    fun blankQueryIsIgnored() {
+        val delta = ExtractedDelta(needsWebLookupQuery = "   ")
+
+        val reply = AssistantReplyFormatter.format(delta, emptyList())
+
+        assertEquals("Please tell what to track.", reply)
     }
 }
