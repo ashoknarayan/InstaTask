@@ -32,12 +32,20 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.mikepenz.markdown.m3.Markdown
 import com.instatask.core.database.ReelEntity
 import com.instatask.core.model.ReelType
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.instatask.core.database.CommentEntity
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FeedScreen(
     onOpenTalkWithMe: () -> Unit,
     onOpenVault: () -> Unit,
+    onOpenTasks: () -> Unit = {},
+    targetTaskId: String? = null,
+    targetPlanId: String? = null,
+    onTargetConsumed: () -> Unit = {},
     viewModel: FeedViewModel = hiltViewModel(),
 ) {
     val reels by viewModel.reels.collectAsState()
@@ -70,6 +78,25 @@ fun FeedScreen(
         return
     }
     val pagerState = rememberPagerState(pageCount = { reels.size })
+    LaunchedEffect(targetTaskId, targetPlanId, reels) {
+        if (targetTaskId == null && targetPlanId == null) return@LaunchedEffect
+        val targetIndex = when {
+            targetTaskId != null -> reels.indexOfFirst {
+                it.linkedTaskId == targetTaskId && it.reelType == ReelType.TASK
+            }.takeIf { it >= 0 }
+                ?: targetPlanId?.let { planId ->
+                    reels.indexOfFirst { it.linkedPlanId == planId && it.reelType == ReelType.PLAN }
+                }
+            targetPlanId != null -> reels.indexOfFirst {
+                it.linkedPlanId == targetPlanId && it.reelType == ReelType.PLAN
+            }
+            else -> -1
+        } ?: -1
+        if (targetIndex >= 0) {
+            pagerState.animateScrollToPage(targetIndex)
+            onTargetConsumed()
+        }
+    }
     var commentReel by remember { mutableStateOf<ReelEntity?>(null) }
 
     Box(Modifier.fillMaxSize()) {
@@ -138,10 +165,11 @@ fun FeedScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(36.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onOpenVault) { Text("VAULT") }
+            TextButton(onClick = onOpenTasks) { Text("TASKS") }
             FloatingActionButton(onClick = onOpenTalkWithMe) {
                 Icon(Icons.Default.PlayArrow, contentDescription = "Talk With Me")
             }
@@ -152,8 +180,11 @@ fun FeedScreen(
     val reflectionReel = stopwatchReflection?.reel
     val activeCommentReel = reflectionReel ?: commentReel
     activeCommentReel?.let { reel ->
+        val comments by remember(reel.reelId) { viewModel.observeComments(reel.reelId) }
+            .collectAsState(initial = emptyList())
         CommentSheet(
             reel = reel,
+            comments = comments,
             sessionDurationMs = stopwatchReflection
                 ?.takeIf { it.reel.reelId == reel.reelId }
                 ?.elapsedMs,
@@ -267,6 +298,7 @@ private fun RailButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 @Composable
 private fun CommentSheet(
     reel: ReelEntity,
+    comments: List<CommentEntity>,
     sessionDurationMs: Long?,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
@@ -285,6 +317,28 @@ private fun CommentSheet(
                 )
             }
             Spacer(Modifier.height(12.dp))
+            if (comments.isNotEmpty()) {
+                val listState = rememberLazyListState()
+                LaunchedEffect(comments.size) {
+                    listState.animateScrollToItem(comments.lastIndex)
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(comments, key = { it.commentId }) { comment ->
+                        Column {
+                            Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                formatCommentTime(comment.createdAtEpochMs),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
@@ -299,3 +353,9 @@ private fun CommentSheet(
         }
     }
 }
+private fun formatCommentTime(epochMs: Long): String =
+    java.text.DateFormat.getDateTimeInstance(
+        java.text.DateFormat.MEDIUM,
+        java.text.DateFormat.SHORT,
+    ).format(java.util.Date(epochMs))
+

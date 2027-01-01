@@ -1,6 +1,5 @@
 package com.instatask
 
-import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.instatask.core.ai.LiteRtLmRuntime
@@ -33,7 +32,6 @@ class LiteRtLmSmokeTest {
                 "/no_think\nWhat is 2 + 2?"
             )
 
-            Log.i("LiteRtSmoke", "Response 1: $first")
             assertTrue(first.isNotBlank())
 
             val second = runtime.generate(
@@ -41,7 +39,6 @@ class LiteRtLmSmokeTest {
                 "/no_think\nName one primary colour."
             )
 
-            Log.i("LiteRtSmoke", "Response 2: $second")
             assertTrue(second.isNotBlank())
 
         } finally {
@@ -68,8 +65,6 @@ class LiteRtLmSmokeTest {
                 activeTasks = emptyList()
             )
 
-            File(context.filesDir, "litert-result.txt")
-                .writeText(delta.toString())
 
             assertTrue(
                 "Expected at least one extracted task",

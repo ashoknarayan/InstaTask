@@ -26,4 +26,5 @@ include(
     ":feature:feed",
     ":feature:chat",
     ":feature:vault",
+    ":feature:tasks",
 )

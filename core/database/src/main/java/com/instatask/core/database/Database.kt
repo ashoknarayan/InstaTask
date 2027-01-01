@@ -13,8 +13,8 @@ import androidx.room.TypeConverters
         ChatMessageEntity::class,
         MemoryChunkEntity::class,
     ],
-    version = 1,
-    exportSchema = false,
+    version = 2,
+    exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class InstaTaskDatabase : RoomDatabase() {

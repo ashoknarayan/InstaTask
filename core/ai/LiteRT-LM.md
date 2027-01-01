@@ -1,0 +1,1 @@
+Use Qwen3-0.6B INT4 (~328 MiB) in LiteRT-LM format with litertlm-android 0.19.1 on CPU. Provision the complete model at filesDir/models/qwen3.litertlm before running LiteRtLmSmokeTest. The first request initializes the engine on Dispatchers.IO. Requests share the engine and use separate conversations. Call release() before replacing the file.

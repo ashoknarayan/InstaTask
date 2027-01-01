@@ -1,6 +1,5 @@
 package com.instatask.core.ai
 
-import android.util.Log
 import android.content.Context
 import com.instatask.core.model.ReelType
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -36,10 +35,10 @@ class LiteRtLmIntelligenceEngine @Inject constructor(
 
         val prompt = """
         /no_think
-    
+
         Extract tasks and goals from user notes.
         Return only valid JSON without Markdown.
-    
+
         Rules:
         - An intended action is a new task.
         - A long-term objective is a goal.
@@ -47,10 +46,10 @@ class LiteRtLmIntelligenceEngine @Inject constructor(
         - Never invent tasks.
         - Only mark explicitly completed existing tasks as complete.
         - Use only existing task IDs for completion.
-    
+
         Example input:
         ["I need to finish my maths assignment tonight."]
-    
+
         Example output:
         {
           "newTasks": [
@@ -61,16 +60,16 @@ class LiteRtLmIntelligenceEngine @Inject constructor(
           "coreMotivations": [],
           "needsWebLookupQuery": null
         }
-    
+
         Now process the following actual input.
         Do not copy the example.
-    
+
         User notes:
         ${json.encodeToString(rawNotesAndComments)}
-    
+
         Active tasks:
         ${json.encodeToString(activeTasks)}
-    
+
         Return JSON only.
     """.trimIndent()
 
@@ -78,8 +77,6 @@ class LiteRtLmIntelligenceEngine @Inject constructor(
             modelFile.absolutePath,
             prompt
         )
-        Log.d("InstaTaskAI", "Response length: ${response.length}")
-        Log.d("InstaTaskAI", "Response blank: ${response.isBlank()}")
 
         val cleaned = response.trim()
             .removePrefix("```json")
@@ -87,8 +84,6 @@ class LiteRtLmIntelligenceEngine @Inject constructor(
             .removeSuffix("```")
             .trim()
 
-        Log.d("InstaTaskAI", "Cleaned length: ${cleaned.length}")
-        Log.d("InstaTaskAI", "Cleaned JSON: $cleaned")
 
         require(cleaned.isNotBlank()) {
             "AI returned an empty response after cleaning"

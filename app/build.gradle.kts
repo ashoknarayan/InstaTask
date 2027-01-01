@@ -27,6 +27,9 @@ android {
 }
 
 dependencies {
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation(libs.kotlinx.coroutines.android)
     implementation(project(":core:model"))
     implementation(project(":core:database"))
     implementation(project(":core:ai"))
@@ -35,9 +38,7 @@ dependencies {
     implementation(project(":feature:feed"))
     implementation(project(":feature:chat"))
     implementation(project(":feature:vault"))
-    androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    androidTestImplementation("androidx.test:runner:1.7.0")
-    androidTestImplementation(libs.kotlinx.coroutines.android)
+    implementation(project(":feature:tasks"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

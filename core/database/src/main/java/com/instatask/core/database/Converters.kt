@@ -2,13 +2,16 @@ package com.instatask.core.database
 
 import androidx.room.TypeConverter
 import com.instatask.core.model.PlanStep
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class Converters {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+    }
 
     @TypeConverter
     fun fromPlanSteps(steps: List<PlanStep>): String = json.encodeToString(steps)

@@ -4,15 +4,12 @@ import android.app.Application
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.work.Data
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.instatask.core.database.CommentEntity
 import com.instatask.core.database.InstaTaskDao
 import com.instatask.core.database.ReelEntity
 import com.instatask.core.media.StopwatchForegroundService
 import com.instatask.core.media.StopwatchState
-import com.instatask.core.worker.ConstrainedWebSearchWorker
 import com.instatask.core.worker.FeedOrdering
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,7 +19,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
-
+import kotlinx.coroutines.flow.Flow
 @HiltViewModel
 class FeedViewModel @Inject constructor(
     app: Application,
@@ -73,7 +70,8 @@ class FeedViewModel @Inject constructor(
                 if (reel.isStarred) null else System.currentTimeMillis(),
             )
         }
-
+    fun observeComments(reelId: String): Flow<List<CommentEntity>> =
+        dao.observeCommentsForReel(reelId)
     fun addComment(reel: ReelEntity, text: String, elapsedMs: Long? = null) {
         if (text.isBlank()) return
         viewModelScope.launch {
@@ -122,14 +120,11 @@ class FeedViewModel @Inject constructor(
     }
 
     fun approvePermission(reel: ReelEntity) {
-        val query = reel.permissionQuery ?: return
-        val data = Data.Builder()
-            .putString("query", query)
-            .putString("reelId", reel.reelId)
-            .build()
-        val work = OneTimeWorkRequestBuilder<ConstrainedWebSearchWorker>()
-            .setInputData(data)
-            .build()
-        WorkManager.getInstance(getApplication()).enqueue(work)
+        val query = reel.permissionQuery?.trim()?.takeIf { it.isNotBlank() } ?: return
+        FeedOrdering.enqueueWebSearch(
+            workManager = WorkManager.getInstance(getApplication()),
+            query = query,
+            reelId = reel.reelId,
+        )
     }
 }

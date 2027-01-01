@@ -232,6 +232,12 @@ Watching anime and Investing.
 
 ---
 
+### Subhakankhi
+
+* **Roll Number:** CY25B036
+* **Fun / Interesting Fact:** Fast learner only if I don't worry about it
+* **Hobbies & Interests:** Dancing, Painting, Exploring New Stuffs
+* **Author:** Snehansu Stitaprangya
 ### Snehansu
 
 * **Roll Number:** EE25B131
